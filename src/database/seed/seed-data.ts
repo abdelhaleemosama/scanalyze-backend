@@ -1,0 +1,116 @@
+export const seedRoles = [
+  { role_name: 'admin' },
+  { role_name: 'doctor' },
+  { role_name: 'ai_engineer' },
+];
+
+export const seedPermissions = [
+  'user:create',
+  'user:read',
+  'user:update',
+  'user:delete',
+  'user:assign_role',
+  'patient:create',
+  'patient:read',
+  'patient:update',
+  'patient:delete',
+  'case:create',
+  'case:read',
+  'case:update',
+  'case:delete',
+  'case:assign_doctor',
+  'scan:read',
+  'scan:register',
+  'scan:delete',
+  'inference:start',
+  'inference:read',
+  'inference:callback',
+  'report:create',
+  'report:read',
+  'report:update',
+  'report:finalize',
+  'feedback:create',
+  'feedback:read',
+  'collaboration:create',
+  'collaboration:read',
+  'collaboration:update',
+  'audit:read',
+  'audit:export',
+  'admin:status_config',
+  'admin:assignment_rules',
+  'model:read',
+  'model:deploy',
+  'model:retire',
+];
+
+export const rolePermissionMap: Record<string, string[] | string> = {
+  admin: 'all',
+  doctor: [
+    'patient:read',
+    'case:read',
+    'case:update',
+    'scan:read',
+    'scan:register',
+    'inference:read',
+    'report:create',
+    'report:read',
+    'report:update',
+    'feedback:create',
+    'feedback:read',
+    'collaboration:create',
+    'collaboration:read',
+    'collaboration:update',
+  ],
+  ai_engineer: [
+    'case:read',
+    'scan:read',
+    'inference:start',
+    'inference:read',
+    'inference:callback',
+    'report:read',
+    'feedback:read',
+    'audit:read',
+    'model:read',
+    'model:deploy',
+    'model:retire',
+  ],
+};
+
+export const seedSpecialties = [
+  { name: 'Radiology' },
+  { name: 'Neurology' },
+  { name: 'Cardiology' },
+  { name: 'Oncology' },
+  { name: 'General' },
+];
+
+export const seedStatuses = [
+  { status_name: 'New Scan' },
+  { status_name: 'AI Processing' },
+  { status_name: 'Unassigned' },
+  { status_name: 'Assigned' },
+  { status_name: 'Collaboration Pending' },
+  { status_name: 'Finalized' },
+  { status_name: 'Archived' },
+];
+
+export const seedUsers = [
+  {
+    username: 'admin',
+    email: 'admin@scanalyze.com',
+    password: 'Admin@1234',
+    role: 'admin',
+  },
+  {
+    username: 'dr_smith',
+    email: 'dr.smith@scanalyze.com',
+    password: 'Doctor@1234',
+    role: 'doctor',
+  },
+  {
+    username: 'ai_eng',
+    email: 'ai.eng@scanalyze.com',
+    password: 'AiEng@1234',
+    role: 'ai_engineer',
+  },
+];

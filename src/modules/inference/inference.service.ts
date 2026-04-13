@@ -1,0 +1,309 @@
+import { Injectable, NotFoundException, BadRequestException, Inject } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { ConfigService } from '@nestjs/config';
+import Redis from 'ioredis';
+import { v4 as uuidv4 } from 'uuid';
+import { AiDiagnosis } from './entities/ai-diagnosis.entity';
+import { Visualization } from './entities/visualization.entity';
+import { ModelVersion } from './entities/model-version.entity';
+import { Scan } from '../scans/entities/scan.entity';
+import { Case } from '../cases/entities/case.entity';
+import { Status } from '../cases/entities/status.entity';
+import { StartInferenceDto } from './dto/start-inference.dto';
+import { InferenceCallbackDto } from './dto/inference-callback.dto';
+import { StorageService } from '../storage/storage.service';
+import { InferenceClientService } from './inference-client.service';
+import { AnonymizationService } from './anonymization.service';
+
+@Injectable()
+export class InferenceService {
+  constructor(
+    @InjectRepository(AiDiagnosis)
+    private aiDiagnosisRepository: Repository<AiDiagnosis>,
+    @InjectRepository(Visualization)
+    private visualizationRepository: Repository<Visualization>,
+    @InjectRepository(ModelVersion)
+    private modelVersionRepository: Repository<ModelVersion>,
+    @InjectRepository(Scan)
+    private scanRepository: Repository<Scan>,
+    @InjectRepository(Case)
+    private caseRepository: Repository<Case>,
+    @InjectRepository(Status)
+    private statusRepository: Repository<Status>,
+    private storageService: StorageService,
+    private inferenceClientService: InferenceClientService,
+    private anonymizationService: AnonymizationService,
+    private configService: ConfigService,
+    @Inject('REDIS_CLIENT')
+    private redisClient: Redis,
+  ) {}
+
+  async startInference(dto: StartInferenceDto) {
+    const scan = await this.scanRepository.findOne({
+      where: { scan_id: dto.scan_id },
+      relations: ['case'],
+    });
+
+    if (!scan) {
+      throw new NotFoundException('Scan not found');
+    }
+
+    let modelVersion: ModelVersion | null;
+
+    if (dto.model_version_id) {
+      modelVersion = await this.modelVersionRepository.findOne({
+        where: { model_version_id: dto.model_version_id },
+      });
+    } else {
+      modelVersion = await this.modelVersionRepository.findOne({
+        where: { is_active: true },
+      });
+    }
+
+    if (!modelVersion) {
+      throw new BadRequestException('No active model version found');
+    }
+
+    const caseMetadata = {
+      patient_id: scan.case.patient_id,
+      case_id: scan.case_id,
+      assigned_doctor_id: scan.case.assigned_doctor_id,
+    };
+
+    const anonymizedMetadata = this.anonymizationService.maskMetadata(caseMetadata);
+    const signedUrl = await this.storageService.getSignedDownloadUrl(scan.file_path, 900);
+    const callbackUrl = `${this.configService.get('app.baseUrl')}/api/v1/inference/callback`;
+
+    const jobResponse = await this.inferenceClientService.submitJob({
+      scan_url: signedUrl,
+      case_id_masked: anonymizedMetadata.case_id,
+      model_version_id: modelVersion.model_version_id,
+      callback_url: callbackUrl,
+    });
+
+    const jobId = jobResponse.jobId;
+
+    const diagnosis = this.aiDiagnosisRepository.create({
+      case_id: scan.case_id,
+      model_version_id: modelVersion.model_version_id,
+      confidence_score: 0,
+      findings: 'Processing...',
+      diagnosis_text: 'Inference in progress',
+      is_primary: true,
+    });
+
+    await this.aiDiagnosisRepository.save(diagnosis);
+
+    const jobData = {
+      jobId,
+      caseId: scan.case_id,
+      scanId: scan.scan_id,
+      diagnosisId: diagnosis.diagnosis_id,
+      status: 'queued',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    await this.redisClient.setex(`job:${jobId}`, 86400, JSON.stringify(jobData));
+
+    const aiProcessingStatus = await this.statusRepository.findOne({
+      where: { status_name: 'ai_processing' },
+    });
+
+    if (aiProcessingStatus) {
+      await this.caseRepository.update(scan.case_id, {
+        case_status_id: aiProcessingStatus.status_id,
+      });
+    }
+
+    return {
+      jobId,
+      status: 'queued',
+      diagnosis_id: diagnosis.diagnosis_id,
+    };
+  }
+
+  async getJobStatus(jobId: string) {
+    const cachedJob = await this.redisClient.get(`job:${jobId}`);
+
+    if (cachedJob) {
+      return JSON.parse(cachedJob);
+    }
+
+    const externalStatus = await this.inferenceClientService.getJobStatus(jobId);
+    return externalStatus;
+  }
+
+  async handleCallback(dto: InferenceCallbackDto) {
+    const cachedJob = await this.redisClient.get(`job:${dto.jobId}`);
+
+    if (!cachedJob) {
+      throw new NotFoundException('Job not found');
+    }
+
+    const jobData = JSON.parse(cachedJob);
+
+    if (dto.status === 'completed') {
+      await this.aiDiagnosisRepository.update(jobData.diagnosisId, {
+        confidence_score: dto.confidence_score || 0,
+        diagnosis_text: dto.diagnosis_text || 'No diagnosis provided',
+        findings: dto.findings || 'No findings provided',
+      });
+
+      if (dto.visualizations && dto.visualizations.length > 0) {
+        for (const viz of dto.visualizations) {
+          const visualization = this.visualizationRepository.create({
+            diagnosis_id: jobData.diagnosisId,
+            type: viz.type as any,
+            coordinates_json: viz.coordinates_json || null,
+            file_path: viz.file_path,
+          });
+          await this.visualizationRepository.save(visualization);
+        }
+      }
+
+      const threshold = this.configService.get<number>('INFERENCE_CONFIDENCE_THRESHOLD') || 0.75;
+      const statusName = dto.confidence_score && dto.confidence_score < threshold ? 'flagged' : 'completed';
+
+      const status = await this.statusRepository.findOne({
+        where: { status_name: statusName },
+      });
+
+      if (status) {
+        await this.caseRepository.update(jobData.caseId, {
+          case_status_id: status.status_id,
+          finalized_at: statusName === 'completed' ? new Date() : null,
+        });
+      }
+
+      jobData.status = 'completed';
+      jobData.updatedAt = new Date().toISOString();
+      await this.redisClient.setex(`job:${dto.jobId}`, 86400, JSON.stringify(jobData));
+
+      return { message: 'Inference completed successfully' };
+    } else {
+      await this.aiDiagnosisRepository.update(jobData.diagnosisId, {
+        diagnosis_text: 'Inference failed',
+        findings: dto.error_message || 'Unknown error',
+      });
+
+      const flaggedStatus = await this.statusRepository.findOne({
+        where: { status_name: 'flagged' },
+      });
+
+      if (flaggedStatus) {
+        await this.caseRepository.update(jobData.caseId, {
+          case_status_id: flaggedStatus.status_id,
+        });
+      }
+
+      jobData.status = 'failed';
+      jobData.updatedAt = new Date().toISOString();
+      await this.redisClient.setex(`job:${dto.jobId}`, 86400, JSON.stringify(jobData));
+
+      return { message: 'Inference failed', error: dto.error_message };
+    }
+  }
+
+  async getResultsByCase(caseId: string) {
+    return this.aiDiagnosisRepository.find({
+      where: { case_id: caseId },
+      relations: ['modelVersion'],
+      order: { inference_timestamp: 'DESC' },
+    });
+  }
+
+  async getResultById(diagnosisId: string) {
+    const diagnosis = await this.aiDiagnosisRepository.findOne({
+      where: { diagnosis_id: diagnosisId },
+      relations: ['modelVersion', 'case'],
+    });
+
+    if (!diagnosis) {
+      throw new NotFoundException('Diagnosis not found');
+    }
+
+    const visualizations = await this.visualizationRepository.find({
+      where: { diagnosis_id: diagnosisId },
+    });
+
+    return {
+      ...diagnosis,
+      visualizations,
+    };
+  }
+
+  async markJobFailed(jobId: string, reason: string) {
+    const cachedJob = await this.redisClient.get(`job:${jobId}`);
+
+    if (cachedJob) {
+      const jobData = JSON.parse(cachedJob);
+      jobData.status = 'failed';
+      jobData.error = reason;
+      jobData.updatedAt = new Date().toISOString();
+      await this.redisClient.setex(`job:${jobId}`, 86400, JSON.stringify(jobData));
+    }
+  }
+
+  async getModels() {
+    return this.modelVersionRepository.find({
+      order: { deployment_date: 'DESC' },
+    });
+  }
+
+  async getActiveModel() {
+    const activeModel = await this.modelVersionRepository.findOne({
+      where: { is_active: true },
+    });
+
+    if (!activeModel) {
+      throw new NotFoundException('No active model version found');
+    }
+
+    return activeModel;
+  }
+
+  async createModel(data: Partial<ModelVersion>) {
+    // Check if version already exists
+    const existing = await this.modelVersionRepository.findOne({
+      where: { version_number: data.version_number },
+    });
+
+    if (existing) {
+      throw new BadRequestException(`Model version ${data.version_number} already exists`);
+    }
+
+    const model = this.modelVersionRepository.create(data);
+    return this.modelVersionRepository.save(model);
+  }
+
+  async deployModel(modelId: string) {
+    const model = await this.modelVersionRepository.findOne({
+      where: { model_version_id: modelId },
+    });
+
+    if (!model) {
+      throw new NotFoundException('Model not found');
+    }
+
+    if (model.is_active) {
+      throw new BadRequestException('Model is already active');
+    }
+
+    // Ensure only one model is active at a time
+    await this.modelVersionRepository.update({ is_active: true }, { is_active: false });
+
+    await this.modelVersionRepository.update(modelId, {
+      is_active: true,
+      deployment_date: new Date(),
+    });
+
+    return { message: 'Model deployed successfully', model_version: model.version_number };
+  }
+
+  async retireModel(modelId: string) {
+    await this.modelVersionRepository.update(modelId, { is_active: false });
+    return { message: 'Model retired successfully' };
+  }
+}

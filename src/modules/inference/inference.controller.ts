@@ -1,0 +1,144 @@
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Body,
+  Param,
+  UseGuards,
+  UseInterceptors,
+  Headers,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiHeader } from '@nestjs/swagger';
+import { ConfigService } from '@nestjs/config';
+import { InferenceService } from './inference.service';
+import { StartInferenceDto } from './dto/start-inference.dto';
+import { InferenceCallbackDto } from './dto/inference-callback.dto';
+import { CreateModelDto } from './dto/create-model.dto';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { RoleEnum } from '../../common/enums/role.enum';
+import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
+
+@ApiTags('inference')
+@Controller('inference')
+export class InferenceController {
+  constructor(
+    private readonly inferenceService: InferenceService,
+    private configService: ConfigService,
+  ) {}
+
+  @Post('start')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseInterceptors(AuditInterceptor)
+  @Roles(RoleEnum.ADMIN, RoleEnum.AI_ENGINEER)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Start AI inference job for a scan' })
+  @ApiResponse({ status: 201, description: 'Inference job started successfully' })
+  async startInference(@Body() dto: StartInferenceDto) {
+    return this.inferenceService.startInference(dto);
+  }
+
+  @Get('job/:jobId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleEnum.ADMIN, RoleEnum.AI_ENGINEER, RoleEnum.DOCTOR)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get inference job status' })
+  @ApiResponse({ status: 200, description: 'Job status retrieved successfully' })
+  async getJobStatus(@Param('jobId') jobId: string) {
+    return this.inferenceService.getJobStatus(jobId);
+  }
+
+  @Post('callback')
+  @ApiHeader({ name: 'x-inference-api-key', required: true })
+  @ApiOperation({ summary: 'AI service callback endpoint (internal use)' })
+  @ApiResponse({ status: 200, description: 'Callback processed successfully' })
+  @ApiResponse({ status: 401, description: 'Invalid API key' })
+  async handleCallback(
+    @Headers('x-inference-api-key') apiKey: string,
+    @Body() dto: InferenceCallbackDto,
+  ) {
+    const expectedKey = this.configService.get<string>('INFERENCE_CALLBACK_SECRET');
+
+    if (!apiKey || apiKey !== expectedKey) {
+      throw new UnauthorizedException('Invalid API key');
+    }
+
+    return this.inferenceService.handleCallback(dto);
+  }
+
+  @Get('results/case/:caseId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR, RoleEnum.AI_ENGINEER)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get all AI diagnoses for a case' })
+  @ApiResponse({ status: 200, description: 'Diagnoses retrieved successfully' })
+  async getResultsByCase(@Param('caseId') caseId: string) {
+    return this.inferenceService.getResultsByCase(caseId);
+  }
+
+  @Get('results/:diagnosisId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR, RoleEnum.AI_ENGINEER)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get single diagnosis with visualizations' })
+  @ApiResponse({ status: 200, description: 'Diagnosis retrieved successfully' })
+  async getResultById(@Param('diagnosisId') diagnosisId: string) {
+    return this.inferenceService.getResultById(diagnosisId);
+  }
+
+  @Get('models')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleEnum.ADMIN, RoleEnum.AI_ENGINEER)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get all model versions' })
+  @ApiResponse({ status: 200, description: 'Models retrieved successfully' })
+  async getModels() {
+    return this.inferenceService.getModels();
+  }
+
+  @Get('models/active')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleEnum.ADMIN, RoleEnum.AI_ENGINEER, RoleEnum.DOCTOR)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get currently active model version' })
+  @ApiResponse({ status: 200, description: 'Active model retrieved successfully' })
+  async getActiveModel() {
+    return this.inferenceService.getActiveModel();
+  }
+
+  @Post('models')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseInterceptors(AuditInterceptor)
+  @Roles(RoleEnum.ADMIN, RoleEnum.AI_ENGINEER)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Register new model version' })
+  @ApiResponse({ status: 201, description: 'Model registered successfully' })
+  async createModel(@Body() dto: CreateModelDto) {
+    return this.inferenceService.createModel(dto);
+  }
+
+  @Post('models/:id/deploy')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseInterceptors(AuditInterceptor)
+  @Roles(RoleEnum.ADMIN, RoleEnum.AI_ENGINEER)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Deploy model version (set as active)' })
+  @ApiResponse({ status: 200, description: 'Model deployed successfully' })
+  async deployModel(@Param('id') id: string) {
+    return this.inferenceService.deployModel(id);
+  }
+
+  @Post('models/:id/retire')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseInterceptors(AuditInterceptor)
+  @Roles(RoleEnum.ADMIN, RoleEnum.AI_ENGINEER)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Retire model version (deactivate)' })
+  @ApiResponse({ status: 200, description: 'Model retired successfully' })
+  async retireModel(@Param('id') id: string) {
+    return this.inferenceService.retireModel(id);
+  }
+}

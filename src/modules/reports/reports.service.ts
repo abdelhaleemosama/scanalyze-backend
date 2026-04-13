@@ -1,0 +1,61 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { Report } from './entities/report.entity';
+import { CreateReportDto } from './dto/create-report.dto';
+import { UpdateReportDto } from './dto/update-report.dto';
+
+@Injectable()
+export class ReportsService {
+  constructor(
+    @InjectRepository(Report)
+    private reportRepository: Repository<Report>,
+  ) {}
+
+  async create(dto: CreateReportDto) {
+    const report = this.reportRepository.create({
+      case_id: dto.case_id,
+      content: dto.content,
+      is_final: false,
+    });
+
+    return this.reportRepository.save(report);
+  }
+
+  async findByCase(caseId: string) {
+    return this.reportRepository.find({
+      where: { case_id: caseId },
+      order: { created_at: 'DESC' },
+    });
+  }
+
+  async findOne(id: string) {
+    const report = await this.reportRepository.findOne({
+      where: { report_id: id },
+      relations: ['case'],
+    });
+
+    if (!report) {
+      throw new NotFoundException('Report not found');
+    }
+
+    return report;
+  }
+
+  async update(id: string, dto: UpdateReportDto) {
+    const report = await this.findOne(id);
+
+    if (dto.content) {
+      report.content = dto.content;
+    }
+
+    return this.reportRepository.save(report);
+  }
+
+  async finalize(id: string) {
+    const report = await this.findOne(id);
+    report.is_final = true;
+    await this.reportRepository.save(report);
+    return { message: 'Report finalized successfully' };
+  }
+}

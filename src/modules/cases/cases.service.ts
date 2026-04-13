@@ -1,0 +1,252 @@
+import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { Case } from './entities/case.entity';
+import { Status } from './entities/status.entity';
+import { CaseStatusHistory } from './entities/case-status-history.entity';
+import { CreateCaseDto } from './dto/create-case.dto';
+import { UpdateCaseDto } from './dto/update-case.dto';
+import { FilterCasesDto } from './dto/filter-cases.dto';
+import { createPaginatedResult } from '../../common/pagination/paginated-result.interface';
+import { CurrentUserPayload } from '../../common/decorators/current-user.decorator';
+import { RoleEnum } from '../../common/enums/role.enum';
+import { AssignmentTypeEnum } from '../../common/enums/assignment-type.enum';
+
+@Injectable()
+export class CasesService {
+  constructor(
+    @InjectRepository(Case)
+    private caseRepository: Repository<Case>,
+    @InjectRepository(Status)
+    private statusRepository: Repository<Status>,
+    @InjectRepository(CaseStatusHistory)
+    private caseStatusHistoryRepository: Repository<CaseStatusHistory>,
+  ) {}
+
+  async findAll(filters: FilterCasesDto, user: CurrentUserPayload) {
+    const { page = 1, limit = 20, sortBy = 'created_at', sortOrder = 'DESC' } = filters;
+    
+    const query = this.caseRepository
+      .createQueryBuilder('case')
+      .leftJoinAndSelect('case.patient', 'patient')
+      .leftJoinAndSelect('case.assignedDoctor', 'assignedDoctor')
+      .leftJoinAndSelect('case.specialty', 'specialty')
+      .leftJoinAndSelect('case.caseStatus', 'caseStatus');
+
+    if (user.role === RoleEnum.DOCTOR) {
+      query.andWhere('case.assigned_doctor_id = :doctorId', { doctorId: user.sub });
+    }
+
+    if (filters.status) {
+      query.andWhere('caseStatus.status_name = :status', { status: filters.status });
+    }
+
+    if (filters.assignedDoctorId) {
+      query.andWhere('case.assigned_doctor_id = :assignedDoctorId', {
+        assignedDoctorId: filters.assignedDoctorId,
+      });
+    }
+
+    if (filters.patientId) {
+      query.andWhere('case.patient_id = :patientId', { patientId: filters.patientId });
+    }
+
+    if (filters.specialtyId) {
+      query.andWhere('case.specialty_id = :specialtyId', { specialtyId: filters.specialtyId });
+    }
+
+    if (filters.assignmentType) {
+      query.andWhere('case.assignment_type = :assignmentType', {
+        assignmentType: filters.assignmentType,
+      });
+    }
+
+    if (filters.fromDate) {
+      query.andWhere('case.created_at >= :fromDate', { fromDate: new Date(filters.fromDate) });
+    }
+
+    if (filters.toDate) {
+      query.andWhere('case.created_at <= :toDate', { toDate: new Date(filters.toDate) });
+    }
+
+    const [data, total] = await query
+      .skip((page - 1) * limit)
+      .take(limit)
+      .orderBy(`case.${sortBy}`, sortOrder)
+      .getManyAndCount();
+
+    return createPaginatedResult(data, total, page, limit);
+  }
+
+  async findOne(id: string, user: CurrentUserPayload) {
+    const caseRecord = await this.caseRepository.findOne({
+      where: { case_id: id },
+      relations: ['patient', 'assignedDoctor', 'specialty', 'caseStatus'],
+    });
+
+    if (!caseRecord) {
+      throw new NotFoundException('Case not found');
+    }
+
+    if (user.role === RoleEnum.DOCTOR && caseRecord.assigned_doctor_id !== user.sub) {
+      throw new ForbiddenException('You do not have access to this case');
+    }
+
+    return caseRecord;
+  }
+
+  async getCaseDetails(id: string, user: CurrentUserPayload) {
+    const query = this.caseRepository
+      .createQueryBuilder('case')
+      .leftJoinAndSelect('case.patient', 'patient')
+      .leftJoinAndSelect('case.assignedDoctor', 'assignedDoctor')
+      .leftJoinAndSelect('case.assignedDoctor.role', 'doctorRole')
+      .leftJoinAndSelect('case.specialty', 'specialty')
+      .leftJoinAndSelect('case.caseStatus', 'caseStatus')
+      .where('case.case_id = :id', { id });
+
+    const caseRecord = await query.getOne();
+
+    if (!caseRecord) {
+      throw new NotFoundException('Case not found');
+    }
+
+    if (user.role === RoleEnum.DOCTOR && caseRecord.assigned_doctor_id !== user.sub) {
+      throw new ForbiddenException('You do not have access to this case');
+    }
+
+    // Get scans for this case
+    const scans = await this.caseRepository.manager
+      .createQueryBuilder()
+      .select('scan')
+      .from('scan', 'scan')
+      .where('scan.case_id = :caseId', { caseId: id })
+      .orderBy('scan.ingestion_date', 'DESC')
+      .getMany();
+
+    // Get AI diagnoses for this case
+    const diagnoses = await this.caseRepository.manager
+      .createQueryBuilder()
+      .select('diagnosis')
+      .from('ai_diagnosis', 'diagnosis')
+      .leftJoinAndSelect('diagnosis.modelVersion', 'modelVersion')
+      .where('diagnosis.case_id = :caseId', { caseId: id })
+      .orderBy('diagnosis.inference_timestamp', 'DESC')
+      .getMany();
+
+    // Get visualizations for diagnoses
+    for (const diagnosis of diagnoses) {
+      const visualizations = await this.caseRepository.manager
+        .createQueryBuilder()
+        .select('viz')
+        .from('visualization', 'viz')
+        .where('viz.diagnosis_id = :diagnosisId', { diagnosisId: diagnosis.diagnosis_id })
+        .getMany();
+      diagnosis.visualizations = visualizations;
+    }
+
+    return {
+      ...caseRecord,
+      scans,
+      aiDiagnoses: diagnoses,
+    };
+  }
+
+  async create(dto: CreateCaseDto) {
+    const pendingStatus = await this.statusRepository.findOne({
+      where: { status_name: 'pending' },
+    });
+
+    if (!pendingStatus) {
+      throw new NotFoundException('Pending status not found');
+    }
+
+    const caseRecord = this.caseRepository.create({
+      patient_id: dto.patient_id,
+      specialty_id: dto.specialty_id || null,
+      case_status_id: pendingStatus.status_id,
+      assignment_type: dto.assignment_type || AssignmentTypeEnum.MANUAL,
+      assigned_doctor_id: null,
+    });
+
+    const savedCase = await this.caseRepository.save(caseRecord);
+
+    await this.caseStatusHistoryRepository.save({
+      case_id: savedCase.case_id,
+      status_id: pendingStatus.status_id,
+    });
+
+    return savedCase;
+  }
+
+  async update(id: string, dto: UpdateCaseDto, user: CurrentUserPayload) {
+    const caseRecord = await this.findOne(id, user);
+
+    if (dto.patient_id) caseRecord.patient_id = dto.patient_id;
+    if (dto.specialty_id) caseRecord.specialty_id = dto.specialty_id;
+    if (dto.assignment_type) caseRecord.assignment_type = dto.assignment_type;
+
+    return this.caseRepository.save(caseRecord);
+  }
+
+  async assignDoctor(caseId: string, doctorId: string) {
+    const caseRecord = await this.caseRepository.findOne({
+      where: { case_id: caseId },
+    });
+
+    if (!caseRecord) {
+      throw new NotFoundException('Case not found');
+    }
+
+    caseRecord.assigned_doctor_id = doctorId;
+    return this.caseRepository.save(caseRecord);
+  }
+
+  async updateStatus(caseId: string, statusId: string, user: CurrentUserPayload) {
+    const caseRecord = await this.findOne(caseId, user);
+
+    const status = await this.statusRepository.findOne({
+      where: { status_id: statusId },
+    });
+
+    if (!status) {
+      throw new NotFoundException('Status not found');
+    }
+
+    caseRecord.case_status_id = statusId;
+
+    if (status.status_name === 'completed' || status.status_name === 'archived') {
+      caseRecord.finalized_at = new Date();
+    }
+
+    await this.caseRepository.save(caseRecord);
+
+    await this.caseStatusHistoryRepository.save({
+      case_id: caseId,
+      status_id: statusId,
+    });
+
+    return caseRecord;
+  }
+
+  async getStatusHistory(caseId: string) {
+    return this.caseStatusHistoryRepository.find({
+      where: { case_id: caseId },
+      relations: ['status'],
+      order: { changed_at: 'DESC' },
+    });
+  }
+
+  async delete(id: string) {
+    const caseRecord = await this.caseRepository.findOne({
+      where: { case_id: id },
+    });
+
+    if (!caseRecord) {
+      throw new NotFoundException('Case not found');
+    }
+
+    await this.caseRepository.remove(caseRecord);
+    return { message: 'Case deleted successfully' };
+  }
+}
