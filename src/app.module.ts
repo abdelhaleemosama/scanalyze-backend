@@ -34,6 +34,9 @@ import { MonitoringModule } from './modules/monitoring/monitoring.module';
 
 // Database Configuration
 import { databaseConfig } from './config/database.config';
+import redisConfig from './config/redis.config';
+import s3Config from './config/s3.config';
+import jwtConfig from './config/jwt.config';
 
 @Module({
   imports: [
@@ -41,12 +44,14 @@ import { databaseConfig } from './config/database.config';
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',
+      load: [databaseConfig, redisConfig, s3Config, jwtConfig],
     }),
 
     // Database
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
-      useFactory: (configService: ConfigService) => databaseConfig(configService),
+      useFactory: (configService: ConfigService) =>
+        configService.get('database'),
       inject: [ConfigService],
     }),
 

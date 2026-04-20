@@ -6,11 +6,16 @@ export const databaseConfig = registerAs(
   'database',
   (): TypeOrmModuleOptions => ({
     type: 'postgres',
-    host: process.env.DB_HOST || 'localhost',
-    port: parseInt(process.env.DB_PORT || '5432', 10),
-    username: process.env.DB_USERNAME || 'scanalyze',
-    password: process.env.DB_PASSWORD || 'scanalyze_password',
-    database: process.env.DB_NAME || 'scanalyze_db',
+    host: process.env.DB_HOST || process.env.DATABASE_HOST || 'localhost',
+    port: parseInt(
+      process.env.DB_PORT || process.env.DATABASE_PORT || '5432',
+      10,
+    ),
+    username:
+      process.env.DB_USERNAME || process.env.DATABASE_USER || 'scanalyze',
+    password:
+      process.env.DB_PASSWORD || process.env.DATABASE_PASSWORD || 'scanalyze_password',
+    database: process.env.DB_NAME || process.env.DATABASE_NAME || 'scanalyze_db',
     entities: [__dirname + '/../**/*.entity{.ts,.js}'],
     synchronize: process.env.DB_SYNCHRONIZE === 'true',
     logging: process.env.DB_LOGGING === 'true',
@@ -20,11 +25,15 @@ export const databaseConfig = registerAs(
 
 export const dataSourceOptions: DataSourceOptions = {
   type: 'postgres',
-  host: process.env.DB_HOST || 'localhost',
-  port: parseInt(process.env.DB_PORT || '5432', 10),
-  username: process.env.DB_USERNAME || 'scanalyze',
-  password: process.env.DB_PASSWORD || 'scanalyze_password',
-  database: process.env.DB_NAME || 'scanalyze_db',
+  host: process.env.DB_HOST || process.env.DATABASE_HOST || 'localhost',
+  port: parseInt(
+    process.env.DB_PORT || process.env.DATABASE_PORT || '5432',
+    10,
+  ),
+  username: process.env.DB_USERNAME || process.env.DATABASE_USER || 'scanalyze',
+  password:
+    process.env.DB_PASSWORD || process.env.DATABASE_PASSWORD || 'scanalyze_password',
+  database: process.env.DB_NAME || process.env.DATABASE_NAME || 'scanalyze_db',
   entities: [__dirname + '/../**/*.entity{.ts,.js}'],
   migrations: [__dirname + '/../database/migrations/*{.ts,.js}'],
   synchronize: false,

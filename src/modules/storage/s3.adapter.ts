@@ -19,6 +19,8 @@ export interface S3ObjectMetadata {
 export class S3Adapter {
   private s3Client: S3Client;
   private bucket: string;
+  private configured: boolean;
+  private baseUrl: string;
 
   constructor(private configService: ConfigService) {
     const region = configService.get<string>('s3.region');
@@ -26,8 +28,13 @@ export class S3Adapter {
     const secretAccessKey = configService.get<string>('s3.secretAccessKey');
     const bucket = configService.get<string>('s3.bucket');
 
-    if (!region || !accessKeyId || !secretAccessKey || !bucket) {
-      throw new Error('S3 configuration is incomplete');
+    this.configured = Boolean(region && accessKeyId && secretAccessKey && bucket);
+    this.baseUrl = this.configService.get<string>('APP_BASE_URL') || 'http://localhost:3000';
+
+    if (!this.configured) {
+      this.s3Client = new S3Client({ region: region || 'us-east-1' });
+      this.bucket = bucket || '';
+      return;
     }
 
     this.s3Client = new S3Client({
@@ -40,12 +47,20 @@ export class S3Adapter {
     this.bucket = bucket;
   }
 
+  private getMockUrl(key: string): string {
+    // TODO: Replace mock URLs with real S3 config once credentials are available.
+    return `${this.baseUrl}/mock-s3/${encodeURIComponent(key)}`;
+  }
+
   async getSignedUploadUrl(
     key: string,
     contentType: string,
     expiresIn = 900,
   ): Promise<string> {
     try {
+      if (!this.configured) {
+        return this.getMockUrl(key);
+      }
       const command = new PutObjectCommand({
         Bucket: this.bucket,
         Key: key,
@@ -62,6 +77,9 @@ export class S3Adapter {
 
   async getSignedDownloadUrl(key: string, expiresIn = 3600): Promise<string> {
     try {
+      if (!this.configured) {
+        return this.getMockUrl(key);
+      }
       const command = new GetObjectCommand({
         Bucket: this.bucket,
         Key: key,
@@ -77,6 +95,9 @@ export class S3Adapter {
 
   async deleteObject(key: string): Promise<void> {
     try {
+      if (!this.configured) {
+        return;
+      }
       const command = new DeleteObjectCommand({
         Bucket: this.bucket,
         Key: key,
@@ -90,6 +111,13 @@ export class S3Adapter {
 
   async getObjectMetadata(key: string): Promise<S3ObjectMetadata> {
     try {
+      if (!this.configured) {
+        return {
+          contentType: 'application/octet-stream',
+          contentLength: 0,
+          lastModified: new Date(),
+        };
+      }
       const command = new HeadObjectCommand({
         Bucket: this.bucket,
         Key: key,
