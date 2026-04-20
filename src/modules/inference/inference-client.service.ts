@@ -35,7 +35,9 @@ export class InferenceClientService {
   async submitJob(payload: SubmitJobPayload): Promise<{ jobId: string }> {
     try {
       const response = await firstValueFrom(
-        this.httpService.post(`${this.baseUrl}/jobs`, payload).pipe(
+        this.httpService
+          .post<{ jobId: string }>(`${this.baseUrl}/jobs`, payload)
+          .pipe(
           retry({ count: 3, delay: 1000 }),
           catchError((error) => {
             const message = error instanceof Error ? error.message : 'Unknown error';
@@ -57,7 +59,9 @@ export class InferenceClientService {
   async getJobStatus(jobId: string): Promise<JobStatusResponse> {
     try {
       const response = await firstValueFrom(
-        this.httpService.get(`${this.baseUrl}/jobs/${jobId}`).pipe(
+        this.httpService
+          .get<JobStatusResponse>(`${this.baseUrl}/jobs/${jobId}`)
+          .pipe(
           catchError((error) => {
             const message = error instanceof Error ? error.message : 'Unknown error';
             throw new InternalServerErrorException(

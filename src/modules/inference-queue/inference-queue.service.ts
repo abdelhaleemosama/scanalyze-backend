@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
 import { Queue, Job } from 'bull';
 import { v4 as uuidv4 } from 'uuid';
@@ -22,7 +22,7 @@ export interface InferenceJobData {
 }
 
 @Injectable()
-export class InferenceQueueService {
+export class InferenceQueueService implements OnApplicationShutdown {
   private readonly logger = new Logger(InferenceQueueService.name);
 
   constructor(
@@ -156,5 +156,14 @@ export class InferenceQueueService {
     await this.inferenceQueue.clean(timestamp, 'failed');
     
     this.logger.log(`Cleaned jobs older than ${olderThanDays} days`);
+  }
+
+  async onApplicationShutdown() {
+    try {
+      this.logger.log('Closing inference queue...');
+      await this.inferenceQueue.close();
+    } catch (error) {
+      this.logger.warn('Failed to close inference queue', error as Error);
+    }
   }
 }

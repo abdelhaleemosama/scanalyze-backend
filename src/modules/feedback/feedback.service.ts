@@ -106,7 +106,6 @@ export class FeedbackService {
       })),
     };
   }
-}
 
   async findByDiagnosis(diagnosisId: string) {
     // Find feedback for cases that have this diagnosis
@@ -127,3 +126,4 @@ export class FeedbackService {
       order: { submitted_at: 'DESC' },
     });
   }
+}

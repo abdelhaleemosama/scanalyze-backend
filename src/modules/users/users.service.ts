@@ -235,7 +235,6 @@ export class UsersService {
 
     return { message: 'Specialty removed successfully' };
   }
-}
 
   async getRoles() {
     const roles = await this.roleRepository.find({
@@ -246,7 +245,7 @@ export class UsersService {
 
   async getSpecialties() {
     const specialties = await this.specialtyRepository.find({
-      order: { specialty_name: 'ASC' },
+      order: { name: 'ASC' },
     });
     return specialties;
   }
@@ -274,3 +273,4 @@ export class UsersService {
       a.permission_name.localeCompare(b.permission_name)
     );
   }
+}

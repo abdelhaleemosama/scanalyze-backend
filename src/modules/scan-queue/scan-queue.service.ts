@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
 import { Queue, Job } from 'bull';
 import { v4 as uuidv4 } from 'uuid';
@@ -19,7 +19,7 @@ export interface ScanIngestionJobData {
 }
 
 @Injectable()
-export class ScanQueueService {
+export class ScanQueueService implements OnApplicationShutdown {
   private readonly logger = new Logger(ScanQueueService.name);
 
   constructor(
@@ -100,5 +100,14 @@ export class ScanQueueService {
       failed,
       total: waiting + active + completed + failed,
     };
+  }
+
+  async onApplicationShutdown() {
+    try {
+      this.logger.log('Closing scan-ingestion queue...');
+      await this.scanQueue.close();
+    } catch (error) {
+      this.logger.warn('Failed to close scan-ingestion queue', error as Error);
+    }
   }
 }
