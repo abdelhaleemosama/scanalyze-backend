@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { Scan } from './entities/scan.entity';
 import { RegisterScanDto } from './dto/register-scan.dto';
 import { StorageService } from '../storage/storage.service';
+import { ScanQueueService } from '../scan-queue/scan-queue.service';
 
 @Injectable()
 export class ScansService {
@@ -11,9 +12,10 @@ export class ScansService {
     @InjectRepository(Scan)
     private scanRepository: Repository<Scan>,
     private storageService: StorageService,
+    private scanQueueService: ScanQueueService,
   ) {}
 
-  async register(dto: RegisterScanDto) {
+  async register(dto: RegisterScanDto, userId?: string) {
     const scan = this.scanRepository.create({
       case_id: dto.case_id,
       file_path: dto.file_path,
@@ -21,7 +23,23 @@ export class ScansService {
       is_encrypted: dto.is_encrypted || false,
     });
 
-    return this.scanRepository.save(scan);
+    const savedScan = await this.scanRepository.save(scan);
+
+    // Add scan to processing queue
+    if (userId) {
+      await this.scanQueueService.addScanJob({
+        scanId: savedScan.scan_id,
+        caseId: savedScan.case_id,
+        patientId: savedScan.case?.patient_id || 'unknown',
+        fileS3Key: savedScan.file_path,
+        fileS3Bucket: process.env.AWS_S3_BUCKET || 'scanalyze-scans',
+        originalFilename: dto.file_path.split('/').pop() || 'scan.dcm',
+        fileSize: 0, // Will be updated by processor
+        userId,
+      });
+    }
+
+    return savedScan;
   }
 
   async findByCase(caseId: string) {
@@ -84,5 +102,13 @@ export class ScansService {
     const scan = await this.findOne(id);
     await this.scanRepository.remove(scan);
     return { message: 'Scan deleted successfully' };
+  }
+
+  async getScanJobStatus(jobId: string) {
+    return this.scanQueueService.getJobStatus(jobId);
+  }
+
+  async getScanQueueMetrics() {
+    return this.scanQueueService.getQueueMetrics();
   }
 }

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Body, Param, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Body, Param, UseGuards, UseInterceptors, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { ScansService } from './scans.service';
 import { RegisterScanDto } from './dto/register-scan.dto';
@@ -20,8 +20,9 @@ export class ScansController {
   @UseInterceptors(AuditInterceptor)
   @ApiOperation({ summary: 'Register a new scan' })
   @ApiResponse({ status: 201, description: 'Scan registered successfully' })
-  async register(@Body() dto: RegisterScanDto) {
-    return this.scansService.register(dto);
+  async register(@Body() dto: RegisterScanDto, @Req() req: any) {
+    const userId = req.user?.user_id || 'system';
+    return this.scansService.register(dto, userId);
   }
 
   @Post('upload-url')
@@ -64,5 +65,21 @@ export class ScansController {
   @ApiResponse({ status: 200, description: 'Scan deleted successfully' })
   async delete(@Param('id') id: string) {
     return this.scansService.delete(id);
+  }
+
+  @Get('queue/job/:jobId')
+  @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR, RoleEnum.AI_ENGINEER)
+  @ApiOperation({ summary: 'Get scan queue job status' })
+  @ApiResponse({ status: 200, description: 'Job status retrieved successfully' })
+  async getScanJobStatus(@Param('jobId') jobId: string) {
+    return this.scansService.getScanJobStatus(jobId);
+  }
+
+  @Get('queue/metrics')
+  @Roles(RoleEnum.ADMIN, RoleEnum.AI_ENGINEER)
+  @ApiOperation({ summary: 'Get scan queue metrics' })
+  @ApiResponse({ status: 200, description: 'Queue metrics retrieved successfully' })
+  async getScanQueueMetrics() {
+    return this.scansService.getScanQueueMetrics();
   }
 }

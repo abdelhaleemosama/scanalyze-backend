@@ -1,79 +1,100 @@
-import { Module, MiddlewareConsumer, NestModule } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { ScheduleModule } from '@nestjs/schedule';
-import { ThrottlerModule } from '@nestjs/throttler';
-import { APP_GUARD } from '@nestjs/core';
-import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
-import { RolesGuard } from './common/guards/roles.guard';
-import { LoggingMiddleware } from './common/middleware/logging.middleware';
-import appConfig from './config/app.config';
-import { databaseConfig } from './config/database.config';
-import redisConfig from './config/redis.config';
-import s3Config from './config/s3.config';
-import jwtConfig from './config/jwt.config';
-import { RedisModule } from './modules/redis/redis.module';
+import { BullModule } from '@nestjs/bull';
+import { ExpressAdapter } from '@bull-board/express';
+import { BullBoardModule } from '@bull-board/nestjs';
+import { BullAdapter } from '@bull-board/api/bullAdapter';
+
+// Core Modules
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
+import { RedisModule } from './modules/redis/redis.module';
+
+// Business Modules
 import { PatientsModule } from './modules/patients/patients.module';
 import { CasesModule } from './modules/cases/cases.module';
 import { ScansModule } from './modules/scans/scans.module';
 import { InferenceModule } from './modules/inference/inference.module';
+import { ReportsModule } from './modules/reports/reports.module';
 import { FeedbackModule } from './modules/feedback/feedback.module';
 import { CollaborationModule } from './modules/collaboration/collaboration.module';
-import { ReportsModule } from './modules/reports/reports.module';
-import { AuditModule } from './modules/audit/audit.module';
+
+// Queue Modules
+import { InferenceQueueModule } from './modules/inference-queue/inference-queue.module';
+import { ScanQueueModule } from './modules/scan-queue/scan-queue.module';
+
+// Utility Modules
 import { StorageModule } from './modules/storage/storage.module';
-import { AdminModule } from './modules/admin/admin.module';
+import { AuditModule } from './modules/audit/audit.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { AdminModule } from './modules/admin/admin.module';
 import { HealthModule } from './modules/health/health.module';
+import { MonitoringModule } from './modules/monitoring/monitoring.module';
+
+// Database Configuration
+import { databaseConfig } from './config/database.config';
 
 @Module({
   imports: [
+    // Configuration
     ConfigModule.forRoot({
       isGlobal: true,
-      load: [appConfig, databaseConfig, redisConfig, s3Config, jwtConfig],
+      envFilePath: '.env',
     }),
+
+    // Database
     TypeOrmModule.forRootAsync({
-      useFactory: (configService: ConfigService) => configService.get('database')!,
+      imports: [ConfigModule],
+      useFactory: (configService: ConfigService) => databaseConfig(configService),
       inject: [ConfigService],
     }),
-    ThrottlerModule.forRoot([
-      {
-        ttl: 60000,
-        limit: 100,
-      },
-    ]),
-    ScheduleModule.forRoot(),
+
+    // Bull Queue Configuration
+    BullModule.forRootAsync({
+      imports: [ConfigModule],
+      useFactory: (configService: ConfigService) => ({
+        redis: {
+          host: configService.get('REDIS_HOST', 'localhost'),
+          port: configService.get('REDIS_PORT', 6379),
+          password: configService.get('REDIS_PASSWORD'),
+          keyPrefix: 'queue:',
+        },
+      }),
+      inject: [ConfigService],
+    }),
+
+    // Bull Board for Queue Monitoring
+    BullBoardModule.forRoot({
+      route: '/admin/queues',
+      adapter: ExpressAdapter,
+    }),
+
+    // Core Modules
     RedisModule,
-    StorageModule,
     AuthModule,
     UsersModule,
+
+    // Business Modules
     PatientsModule,
     CasesModule,
     ScansModule,
     InferenceModule,
+    ReportsModule,
     FeedbackModule,
     CollaborationModule,
-    ReportsModule,
+
+    // Queue Modules
+    InferenceQueueModule,
+    ScanQueueModule,
+
+    // Utility Modules
+    StorageModule,
     AuditModule,
-    AdminModule,
     DashboardModule,
+    AdminModule,
     HealthModule,
-  ],
-  providers: [
-    {
-      provide: APP_GUARD,
-      useClass: JwtAuthGuard,
-    },
-    {
-      provide: APP_GUARD,
-      useClass: RolesGuard,
-    },
+    MonitoringModule,
   ],
 })
-export class AppModule implements NestModule {
-  configure(consumer: MiddlewareConsumer) {
-    consumer.apply(LoggingMiddleware).forRoutes('*');
-  }
-}
+export class AppModule {}

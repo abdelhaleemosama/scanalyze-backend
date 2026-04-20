@@ -141,4 +141,37 @@ export class InferenceController {
   async retireModel(@Param('id') id: string) {
     return this.inferenceService.retireModel(id);
   }
+
+  // Queue management endpoints
+  @Post('job/:jobId/cancel')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseInterceptors(AuditInterceptor)
+  @Roles(RoleEnum.ADMIN, RoleEnum.AI_ENGINEER)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Cancel a queued inference job' })
+  @ApiResponse({ status: 200, description: 'Job cancelled successfully' })
+  async cancelJob(@Param('jobId') jobId: string) {
+    return this.inferenceService.cancelInferenceJob(jobId);
+  }
+
+  @Post('job/:jobId/retry')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseInterceptors(AuditInterceptor)
+  @Roles(RoleEnum.ADMIN, RoleEnum.AI_ENGINEER)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Retry a failed inference job' })
+  @ApiResponse({ status: 200, description: 'Job retry initiated successfully' })
+  async retryJob(@Param('jobId') jobId: string) {
+    return this.inferenceService.retryInferenceJob(jobId);
+  }
+
+  @Get('queue/metrics')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleEnum.ADMIN, RoleEnum.AI_ENGINEER)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get inference queue metrics' })
+  @ApiResponse({ status: 200, description: 'Queue metrics retrieved successfully' })
+  async getQueueMetrics() {
+    return this.inferenceService.getQueueMetrics();
+  }
 }

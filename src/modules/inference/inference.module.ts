@@ -13,12 +13,14 @@ import { Scan } from '../scans/entities/scan.entity';
 import { Case } from '../cases/entities/case.entity';
 import { Status } from '../cases/entities/status.entity';
 import { StorageModule } from '../storage/storage.module';
+import { InferenceQueueModule } from '../inference-queue/inference-queue.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([AiDiagnosis, Visualization, ModelVersion, Scan, Case, Status]),
     HttpModule,
     StorageModule,
+    InferenceQueueModule,
   ],
   controllers: [InferenceController],
   providers: [

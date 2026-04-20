@@ -15,6 +15,7 @@ import { InferenceCallbackDto } from './dto/inference-callback.dto';
 import { StorageService } from '../storage/storage.service';
 import { InferenceClientService } from './inference-client.service';
 import { AnonymizationService } from './anonymization.service';
+import { InferenceQueueService } from '../inference-queue/inference-queue.service';
 
 @Injectable()
 export class InferenceService {
@@ -33,6 +34,7 @@ export class InferenceService {
     private statusRepository: Repository<Status>,
     private storageService: StorageService,
     private inferenceClientService: InferenceClientService,
+    private inferenceQueueService: InferenceQueueService,
     private anonymizationService: AnonymizationService,
     private configService: ConfigService,
     @Inject('REDIS_CLIENT')
@@ -72,18 +74,11 @@ export class InferenceService {
     };
 
     const anonymizedMetadata = this.anonymizationService.maskMetadata(caseMetadata);
+    
+    // Generate S3 pre-signed URL (15 min expiry for queue processing)
     const signedUrl = await this.storageService.getSignedDownloadUrl(scan.file_path, 900);
-    const callbackUrl = `${this.configService.get('app.baseUrl')}/api/v1/inference/callback`;
 
-    const jobResponse = await this.inferenceClientService.submitJob({
-      scan_url: signedUrl,
-      case_id_masked: anonymizedMetadata.case_id,
-      model_version_id: modelVersion.model_version_id,
-      callback_url: callbackUrl,
-    });
-
-    const jobId = jobResponse.jobId;
-
+    // Create diagnosis record
     const diagnosis = this.aiDiagnosisRepository.create({
       case_id: scan.case_id,
       model_version_id: modelVersion.model_version_id,
@@ -95,6 +90,25 @@ export class InferenceService {
 
     await this.aiDiagnosisRepository.save(diagnosis);
 
+    // Add job to queue instead of direct HTTP call
+    const queueResult = await this.inferenceQueueService.addInferenceJob({
+      scanId: scan.scan_id,
+      caseId: scan.case_id,
+      modelVersionId: modelVersion.model_version_id,
+      scanUrl: signedUrl,
+      priority: dto.priority || 'normal',
+      metadata: {
+        patientIdMasked: anonymizedMetadata.case_id,
+        studyDate: scan.case.created_at.toISOString().split('T')[0],
+        modality: 'CT',
+        bodyPart: 'CHEST',
+      },
+      userId: dto.user_id || 'system',
+    });
+
+    const jobId = queueResult.jobId;
+
+    // Store job data in Redis for tracking
     const jobData = {
       jobId,
       caseId: scan.case_id,
@@ -107,6 +121,7 @@ export class InferenceService {
 
     await this.redisClient.setex(`job:${jobId}`, 86400, JSON.stringify(jobData));
 
+    // Update case status to ai_processing
     const aiProcessingStatus = await this.statusRepository.findOne({
       where: { status_name: 'ai_processing' },
     });
@@ -121,18 +136,50 @@ export class InferenceService {
       jobId,
       status: 'queued',
       diagnosis_id: diagnosis.diagnosis_id,
+      message: 'Inference job queued successfully',
     };
   }
 
   async getJobStatus(jobId: string) {
+    // First check Redis cache
     const cachedJob = await this.redisClient.get(`job:${jobId}`);
 
     if (cachedJob) {
-      return JSON.parse(cachedJob);
+      const jobData = JSON.parse(cachedJob);
+      
+      // Also get queue status for more details
+      const queueStatus = await this.inferenceQueueService.getJobStatus(jobId);
+      
+      if (queueStatus) {
+        return {
+          ...jobData,
+          queueStatus: queueStatus.status,
+          queueProgress: queueStatus.progress,
+        };
+      }
+      
+      return jobData;
     }
 
-    const externalStatus = await this.inferenceClientService.getJobStatus(jobId);
-    return externalStatus;
+    // Fallback to queue service
+    const queueStatus = await this.inferenceQueueService.getJobStatus(jobId);
+    
+    if (queueStatus) {
+      return {
+        jobId,
+        status: queueStatus.status,
+        progress: queueStatus.progress,
+        data: queueStatus.data,
+      };
+    }
+
+    // Last resort: try external service (for backward compatibility)
+    try {
+      const externalStatus = await this.inferenceClientService.getJobStatus(jobId);
+      return externalStatus;
+    } catch (error) {
+      throw new NotFoundException('Job not found');
+    }
   }
 
   async handleCallback(dto: InferenceCallbackDto) {
@@ -305,5 +352,48 @@ export class InferenceService {
   async retireModel(modelId: string) {
     await this.modelVersionRepository.update(modelId, { is_active: false });
     return { message: 'Model retired successfully' };
+  }
+
+  // Queue management methods
+  async cancelInferenceJob(jobId: string) {
+    const cancelled = await this.inferenceQueueService.cancelJob(jobId);
+    
+    if (cancelled) {
+      // Update Redis cache
+      const cachedJob = await this.redisClient.get(`job:${jobId}`);
+      if (cachedJob) {
+        const jobData = JSON.parse(cachedJob);
+        jobData.status = 'cancelled';
+        jobData.updatedAt = new Date().toISOString();
+        await this.redisClient.setex(`job:${jobId}`, 86400, JSON.stringify(jobData));
+      }
+      
+      return { message: 'Job cancelled successfully' };
+    }
+    
+    throw new BadRequestException('Cannot cancel job - it may be active or already completed');
+  }
+
+  async retryInferenceJob(jobId: string) {
+    const retried = await this.inferenceQueueService.retryFailedJob(jobId);
+    
+    if (retried) {
+      // Update Redis cache
+      const cachedJob = await this.redisClient.get(`job:${jobId}`);
+      if (cachedJob) {
+        const jobData = JSON.parse(cachedJob);
+        jobData.status = 'retrying';
+        jobData.updatedAt = new Date().toISOString();
+        await this.redisClient.setex(`job:${jobId}`, 86400, JSON.stringify(jobData));
+      }
+      
+      return { message: 'Job retry initiated successfully' };
+    }
+    
+    throw new BadRequestException('Cannot retry job - it may not be in failed state');
+  }
+
+  async getQueueMetrics() {
+    return this.inferenceQueueService.getQueueMetrics();
   }
 }
