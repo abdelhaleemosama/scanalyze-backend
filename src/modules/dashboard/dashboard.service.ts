@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { Repository } from 'typeorm';
 import { Case } from '../cases/entities/case.entity';
 import { AiDiagnosis } from '../inference/entities/ai-diagnosis.entity';
 import { DoctorFeedback } from '../feedback/entities/doctor-feedback.entity';
@@ -22,20 +22,16 @@ export class DashboardService {
   ) {}
 
   async getActiveCases(user: CurrentUserPayload, limit: number = 10) {
-    const activeStatuses = await this.statusRepository.find({
-      where: {
-        status_name: In(['pending', 'in_review', 'ai_processing']),
-      },
-    });
-
-    const statusIds = activeStatuses.map((s) => s.status_id);
+    const inactiveStatusNames = ['finalized', 'archived', 'completed'];
 
     const queryBuilder = this.caseRepository
       .createQueryBuilder('case')
       .leftJoinAndSelect('case.patient', 'patient')
       .leftJoinAndSelect('case.caseStatus', 'status')
       .leftJoinAndSelect('case.assignedDoctor', 'doctor')
-      .where('case.case_status_id IN (:...statusIds)', { statusIds });
+      .where('LOWER(status.status_name) NOT IN (:...inactiveStatusNames)', {
+        inactiveStatusNames,
+      });
 
     // Doctors only see their assigned cases
     if (user.role === RoleEnum.DOCTOR) {
