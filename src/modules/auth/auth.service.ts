@@ -101,12 +101,14 @@ export class AuthService {
 
   async logout(userId: string, jti: string) {
     const sessionKey = `session:${userId}:${jti}`;
-    await this.redisClient.del(sessionKey);
+    const refreshKey = `refresh:${userId}`;
+    await this.redisClient.del(sessionKey, refreshKey);
     return { message: 'Logged out successfully' };
   }
 
   async refreshToken(dto: RefreshTokenDto) {
     try {
+      console.log('Received refresh token:', dto.refreshToken);
       const payload = this.jwtService.verify(dto.refreshToken, {
         secret: this.configService.get('jwt.secret'),
       });
@@ -114,6 +116,8 @@ export class AuthService {
       const refreshKey = `refresh:${payload.sub}`;
       const storedToken = await this.redisClient.get(refreshKey);
 
+      console.log('Stored refresh token:', storedToken);
+      console.log('Provided refresh token:', dto.refreshToken);
       if (!storedToken) {
         throw new UnauthorizedException('Invalid refresh token');
       }
@@ -141,6 +145,7 @@ export class AuthService {
         expiresIn: this.configService.get('jwt.accessExpiry'),
       };
     } catch (error) {
+      console.error('Error occurred while refreshing token:', error);
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
   }
