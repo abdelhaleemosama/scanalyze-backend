@@ -1,90 +1,30 @@
 import { DataSource } from 'typeorm';
 import { Permission } from '../../modules/users/entities/permission.entity';
 import { Role } from '../../modules/users/entities/role.entity';
-
-export const permissions = [
-  'user:create',
-  'user:read',
-  'user:update',
-  'user:delete',
-  'user:assign_role',
-  'patient:create',
-  'patient:read',
-  'patient:update',
-  'patient:delete',
-  'case:create',
-  'case:read',
-  'case:update',
-  'case:delete',
-  'case:assign_doctor',
-  'scan:read',
-  'scan:register',
-  'scan:delete',
-  'inference:start',
-  'inference:read',
-  'inference:callback',
-  'report:create',
-  'report:read',
-  'report:update',
-  'report:finalize',
-  'feedback:create',
-  'feedback:read',
-  'collaboration:create',
-  'collaboration:read',
-  'collaboration:update',
-  'audit:read',
-  'audit:export',
-  'admin:status_config',
-  'admin:assignment_rules',
-  'model:read',
-  'model:deploy',
-  'model:retire',
-];
-
-export const rolePermissionMap: Record<string, string[] | string> = {
-  admin: 'all',
-  doctor: [
-    'patient:read',
-    'case:read',
-    'case:update',
-    'scan:read',
-    'scan:register',
-    'inference:read',
-    'report:create',
-    'report:read',
-    'report:update',
-    'feedback:create',
-    'feedback:read',
-    'collaboration:create',
-    'collaboration:read',
-    'collaboration:update',
-  ],
-  ai_engineer: [
-    'case:read',
-    'scan:read',
-    'inference:start',
-    'inference:read',
-    'inference:callback',
-    'report:read',
-    'feedback:read',
-    'audit:read',
-    'model:read',
-    'model:deploy',
-    'model:retire',
-  ],
-};
+import { rolePermissionMap, seedPermissions as seedPermissionData } from '../seed/seed-data';
 
 export const seedPermissions = async (dataSource: DataSource): Promise<Permission[]> => {
   console.log('Seeding permissions...');
   
   const permissionRepository = dataSource.getRepository(Permission);
-  
-  const permissionEntities = permissions.map((name) => ({ permission_name: name }));
+
+  const existing = await permissionRepository.find({ select: ['permission_name'] });
+  const existingNames = new Set(existing.map((permission) => permission.permission_name));
+  const missingPermissions = seedPermissionData.filter(
+    (name) => !existingNames.has(name),
+  );
+
+  if (missingPermissions.length === 0) {
+    console.log('Permissions already exist, skipping seed');
+    return permissionRepository.find();
+  }
+
+  const permissionEntities = missingPermissions.map((name) => ({ permission_name: name }));
   const savedPermissions = await permissionRepository.save(permissionEntities);
-  
+
   console.log(`Created ${savedPermissions.length} permissions`);
-  
-  return savedPermissions;
+
+  return permissionRepository.find();
 };
 
 export const seedRolePermissions = async (
@@ -94,29 +34,57 @@ export const seedRolePermissions = async (
 ): Promise<void> => {
   console.log('Mapping role permissions...');
   
-  const rolePermissionRepo = dataSource.getRepository('role_permission');
+  const existingPairs = await dataSource
+    .createQueryBuilder()
+    .select(['rp.role_id AS role_id', 'rp.permission_id AS permission_id'])
+    .from('role_permission', 'rp')
+    .getRawMany();
+  const existingPairSet = new Set(
+    existingPairs.map(
+      (pair: { role_id: string; permission_id: string }) =>
+        `${pair.role_id}:${pair.permission_id}`,
+    ),
+  );
+  const pendingPairs: Array<{ role_id: string; permission_id: string }> = [];
   
   for (const role of roles) {
     const rolePerms = rolePermissionMap[role.role_name];
     
     if (rolePerms === 'all') {
       for (const perm of permissions) {
-        await rolePermissionRepo.save({
-          role_id: role.role_id,
-          permission_id: perm.permission_id,
-        });
+        const key = `${role.role_id}:${perm.permission_id}`;
+        if (!existingPairSet.has(key)) {
+          pendingPairs.push({
+            role_id: role.role_id,
+            permission_id: perm.permission_id,
+          });
+          existingPairSet.add(key);
+        }
       }
     } else if (Array.isArray(rolePerms)) {
       for (const permName of rolePerms) {
         const perm = permissions.find((p) => p.permission_name === permName);
         if (perm) {
-          await rolePermissionRepo.save({
-            role_id: role.role_id,
-            permission_id: perm.permission_id,
-          });
+          const key = `${role.role_id}:${perm.permission_id}`;
+          if (!existingPairSet.has(key)) {
+            pendingPairs.push({
+              role_id: role.role_id,
+              permission_id: perm.permission_id,
+            });
+            existingPairSet.add(key);
+          }
         }
       }
     }
+  }
+
+  if (pendingPairs.length > 0) {
+    await dataSource
+      .createQueryBuilder()
+      .insert()
+      .into('role_permission')
+      .values(pendingPairs)
+      .execute();
   }
   
   console.log('Role permissions mapped');
