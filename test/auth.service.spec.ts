@@ -7,12 +7,13 @@ import { AuthService } from '../src/modules/auth/auth.service';
 import { User } from '../src/modules/users/entities/user.entity';
 import { Role } from '../src/modules/users/entities/role.entity';
 import * as bcrypt from 'bcrypt';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 describe('AuthService', () => {
   let service: AuthService;
   let userRepository: any;
   let roleRepository: any;
-  let jwtService: JwtService;
+  let jwtService: jest.Mocked<JwtService>;
   let redisClient: any;
 
   beforeEach(async () => {
@@ -67,7 +68,7 @@ describe('AuthService', () => {
     service = module.get<AuthService>(AuthService);
     userRepository = module.get(getRepositoryToken(User));
     roleRepository = module.get(getRepositoryToken(Role));
-    jwtService = module.get<JwtService>(JwtService);
+    jwtService = module.get(JwtService) as jest.Mocked<JwtService>;
     redisClient = module.get('REDIS_CLIENT');
   });
 
@@ -125,12 +126,12 @@ describe('AuthService', () => {
   });
 
   describe('logout', () => {
-    it('should delete session from Redis', async () => {
+    it('should delete session and refresh token from Redis', async () => {
       redisClient.del.mockResolvedValue(1);
 
       const result = await service.logout('user-id', 'jti');
 
-      expect(redisClient.del).toHaveBeenCalledWith('session:user-id:jti');
+      expect(redisClient.del).toHaveBeenCalledWith('session:user-id:jti', 'refresh:user-id');
       expect(result.message).toBe('Logged out successfully');
     });
   });
