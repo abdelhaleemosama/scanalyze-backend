@@ -1,9 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException, Inject } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
-import { v4 as uuidv4 } from 'uuid';
 import { AiDiagnosis } from './entities/ai-diagnosis.entity';
 import { Visualization } from './entities/visualization.entity';
 import { ModelVersion } from './entities/model-version.entity';
@@ -16,6 +14,7 @@ import { StorageService } from '../storage/storage.service';
 import { InferenceClientService } from './inference-client.service';
 import { AnonymizationService } from './anonymization.service';
 import { InferenceQueueService } from '../inference-queue/inference-queue.service';
+import { CASE_STATUS_NAMES } from '../cases/constants/case-status.constants';
 
 @Injectable()
 export class InferenceService {
@@ -36,10 +35,24 @@ export class InferenceService {
     private inferenceClientService: InferenceClientService,
     private inferenceQueueService: InferenceQueueService,
     private anonymizationService: AnonymizationService,
-    private configService: ConfigService,
     @Inject('REDIS_CLIENT')
     private redisClient: Redis,
   ) {}
+
+  private async resolvePostInferenceStatus(caseId: string): Promise<Status | null> {
+    const caseRecord = await this.caseRepository.findOne({
+      where: { case_id: caseId },
+      select: ['assigned_doctor_id'],
+    });
+
+    const statusName = caseRecord?.assigned_doctor_id
+      ? CASE_STATUS_NAMES.ASSIGNED
+      : CASE_STATUS_NAMES.UNASSIGNED;
+
+    return this.statusRepository.findOne({
+      where: { status_name: statusName },
+    });
+  }
 
   async startInference(dto: StartInferenceDto) {
     const scan = await this.scanRepository.findOne({
@@ -123,7 +136,7 @@ export class InferenceService {
 
     // Update case status to ai_processing
     const aiProcessingStatus = await this.statusRepository.findOne({
-      where: { status_name: 'ai_processing' },
+      where: { status_name: CASE_STATUS_NAMES.AI_PROCESSING },
     });
 
     if (aiProcessingStatus) {
@@ -210,17 +223,11 @@ export class InferenceService {
         }
       }
 
-      const threshold = this.configService.get<number>('INFERENCE_CONFIDENCE_THRESHOLD') || 0.75;
-      const statusName = dto.confidence_score && dto.confidence_score < threshold ? 'flagged' : 'completed';
-
-      const status = await this.statusRepository.findOne({
-        where: { status_name: statusName },
-      });
+      const status = await this.resolvePostInferenceStatus(jobData.caseId);
 
       if (status) {
         await this.caseRepository.update(jobData.caseId, {
           case_status_id: status.status_id,
-          finalized_at: statusName === 'completed' ? new Date() : null,
         });
       }
 
@@ -235,13 +242,11 @@ export class InferenceService {
         findings: dto.error_message || 'Unknown error',
       });
 
-      const flaggedStatus = await this.statusRepository.findOne({
-        where: { status_name: 'flagged' },
-      });
+      const postInferenceStatus = await this.resolvePostInferenceStatus(jobData.caseId);
 
-      if (flaggedStatus) {
+      if (postInferenceStatus) {
         await this.caseRepository.update(jobData.caseId, {
-          case_status_id: flaggedStatus.status_id,
+          case_status_id: postInferenceStatus.status_id,
         });
       }
 

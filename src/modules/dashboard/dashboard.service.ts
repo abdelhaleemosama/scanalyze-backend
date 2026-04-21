@@ -7,6 +7,7 @@ import { DoctorFeedback } from '../feedback/entities/doctor-feedback.entity';
 import { Status } from '../cases/entities/status.entity';
 import { CurrentUserPayload } from '../../common/decorators/current-user.decorator';
 import { RoleEnum } from '../../common/enums/role.enum';
+import { CASE_STATUS_NAMES } from '../cases/constants/case-status.constants';
 
 @Injectable()
 export class DashboardService {
@@ -22,7 +23,9 @@ export class DashboardService {
   ) {}
 
   async getActiveCases(user: CurrentUserPayload, limit: number = 10) {
-    const inactiveStatusNames = ['finalized', 'archived', 'completed'];
+    const inactiveStatusNames = [CASE_STATUS_NAMES.FINALIZED, CASE_STATUS_NAMES.ARCHIVED].map(
+      (statusName) => statusName.toLowerCase(),
+    );
 
     const queryBuilder = this.caseRepository
       .createQueryBuilder('case')
@@ -95,7 +98,7 @@ export class DashboardService {
 
   async getFlaggedCases(limit: number = 20) {
     const flaggedStatus = await this.statusRepository.findOne({
-      where: { status_name: 'flagged' },
+      where: { status_name: CASE_STATUS_NAMES.COLLABORATION_PENDING },
     });
 
     if (!flaggedStatus) {
