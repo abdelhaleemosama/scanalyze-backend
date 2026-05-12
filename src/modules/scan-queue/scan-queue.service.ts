@@ -1,7 +1,13 @@
-import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationShutdown, Inject, Optional } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
 import { Queue, Job } from 'bull';
 import { v4 as uuidv4 } from 'uuid';
+import { RabbitMQPublisherService } from '../rabbitmq/services/rabbitmq-publisher.service';
+import { 
+  createScanIngestionMessage, 
+  MessagePriority 
+} from '../rabbitmq/schemas/message.schema';
+import { RabbitMQConfigFactory } from '../rabbitmq/rabbitmq.config';
 
 export interface ScanIngestionJobData {
   jobId: string;
@@ -24,6 +30,7 @@ export class ScanQueueService implements OnApplicationShutdown {
 
   constructor(
     @InjectQueue('scan-ingestion') private scanQueue: Queue,
+    @Optional() @Inject(RabbitMQPublisherService) private rabbitMQPublisher: RabbitMQPublisherService,
   ) {}
 
   async addScanJob(data: {
@@ -38,31 +45,87 @@ export class ScanQueueService implements OnApplicationShutdown {
   }): Promise<{ jobId: string; status: string }> {
     const jobId = uuidv4();
 
-    const jobData: ScanIngestionJobData = {
-      jobId,
-      scanId: data.scanId,
-      caseId: data.caseId,
-      patientId: data.patientId,
-      fileS3Key: data.fileS3Key,
-      fileS3Bucket: data.fileS3Bucket,
-      uploadedBy: data.userId,
-      metadata: {
-        originalFilename: data.originalFilename,
+    // Check if RabbitMQ is enabled via feature flag (REQ-1.1, REQ-18.3, REQ-18.4, REQ-18.5)
+    const useRabbitMQ = RabbitMQConfigFactory.isEnabled();
+    
+    // Log queue implementation type (REQ-18.8)
+    this.logger.log(
+      `Adding scan ingestion job ${jobId} using ${useRabbitMQ ? 'RabbitMQ' : 'Bull'} implementation`
+    );
+
+    if (useRabbitMQ) {
+      // RabbitMQ implementation (REQ-3.6, REQ-22.1)
+      if (!this.rabbitMQPublisher) {
+        throw new Error('RabbitMQ publisher service is not available');
+      }
+
+      // Calculate file count (assuming 1 file for now, can be extended)
+      const fileCount = 1;
+
+      // Create scan ingestion message (REQ-22.2)
+      const message = createScanIngestionMessage({
+        scanId: data.scanId,
+        uploadedBy: data.userId,
         fileSize: data.fileSize,
-        uploadedAt: new Date().toISOString(),
-      },
-    };
+        fileCount,
+        priority: MessagePriority.NORMAL, // REQ-22.3: Set priority to normal
+        metadata: {
+          caseId: data.caseId,
+          patientId: data.patientId,
+          fileS3Key: data.fileS3Key,
+          fileS3Bucket: data.fileS3Bucket,
+          originalFilename: data.originalFilename,
+        },
+      });
 
-    const job = await this.scanQueue.add('process-scan', jobData, {
-      jobId,
-    });
+      // Publish message to RabbitMQ with 10-minute TTL (REQ-22.4)
+      const result = await this.rabbitMQPublisher.publishScanIngestionJob(message, {
+        priority: MessagePriority.NORMAL,
+        expiration: 600000, // 10 minutes in milliseconds (REQ-22.4)
+      });
 
-    this.logger.log(`Added scan ingestion job ${jobId} for scan ${data.scanId}`);
+      if (!result.success) {
+        this.logger.error(`Failed to publish scan ingestion job to RabbitMQ: ${result.error}`);
+        throw new Error(`Failed to queue scan ingestion job: ${result.error}`);
+      }
 
-    return {
-      jobId: job.id as string,
-      status: 'queued',
-    };
+      this.logger.log(
+        `Published scan ingestion job for scan ${data.scanId} to RabbitMQ, ` +
+        `correlationId=${result.correlationId}`
+      );
+
+      return {
+        jobId: data.scanId, // Use scanId as jobId for scan ingestion
+        status: 'queued',
+      };
+    } else {
+      // Bull implementation (backward compatibility) (REQ-18.4)
+      const jobData: ScanIngestionJobData = {
+        jobId,
+        scanId: data.scanId,
+        caseId: data.caseId,
+        patientId: data.patientId,
+        fileS3Key: data.fileS3Key,
+        fileS3Bucket: data.fileS3Bucket,
+        uploadedBy: data.userId,
+        metadata: {
+          originalFilename: data.originalFilename,
+          fileSize: data.fileSize,
+          uploadedAt: new Date().toISOString(),
+        },
+      };
+
+      const job = await this.scanQueue.add('process-scan', jobData, {
+        jobId,
+      });
+
+      this.logger.log(`Added scan ingestion job ${jobId} for scan ${data.scanId} to Bull queue`);
+
+      return {
+        jobId: job.id as string,
+        status: 'queued',
+      };
+    }
   }
 
   async getJobStatus(jobId: string): Promise<any> {
