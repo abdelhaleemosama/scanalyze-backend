@@ -5,3 +5,4 @@
  */
 
 export * from './dlq-admin.controller';
+export * from './metrics.controller';

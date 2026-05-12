@@ -15,11 +15,14 @@ import { RabbitMQModule } from '@golevelup/nestjs-rabbitmq';
 import { RabbitMQConfigFactory, RABBITMQ_CONFIG } from './rabbitmq.config';
 import { RabbitMQPublisherService } from './services/rabbitmq-publisher.service';
 import { DLQAdminService } from './services/dlq-admin.service';
+import { PrometheusMetricsService } from './services/prometheus-metrics.service';
 import { CallbackRetryConsumer } from './consumers/callback-retry.consumer';
 import { ScanIngestionConsumer } from './consumers/scan-ingestion.consumer';
 import { DLQAdminController } from './controllers/dlq-admin.controller';
+import { MetricsController } from './controllers/metrics.controller';
 import { InferenceModule } from '../inference/inference.module';
 import { ScanQueueModule } from '../scan-queue/scan-queue.module';
+import { LoggingModule } from '../../common/logging';
 
 @Module({
   imports: [
@@ -133,9 +136,11 @@ import { ScanQueueModule } from '../scan-queue/scan-queue.module';
     // Import ScanQueueModule to access DicomProcessorService for scan ingestion consumer
     // Using forwardRef to avoid circular dependency since ScanQueueModule imports RabbitmqModule
     forwardRef(() => ScanQueueModule),
+    // Import LoggingModule for structured logging
+    LoggingModule,
   ],
-  controllers: [DLQAdminController],
-  providers: [RabbitMQPublisherService, DLQAdminService, CallbackRetryConsumer, ScanIngestionConsumer],
-  exports: [RabbitMQModule, RabbitMQPublisherService, DLQAdminService],
+  controllers: [DLQAdminController, MetricsController],
+  providers: [RabbitMQPublisherService, DLQAdminService, PrometheusMetricsService, CallbackRetryConsumer, ScanIngestionConsumer],
+  exports: [RabbitMQModule, RabbitMQPublisherService, DLQAdminService, PrometheusMetricsService],
 })
 export class RabbitmqModule {}

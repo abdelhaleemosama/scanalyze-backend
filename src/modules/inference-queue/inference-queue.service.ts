@@ -11,6 +11,7 @@ import {
   JobMetadata 
 } from '../rabbitmq/schemas/message.schema';
 import { RabbitMQConfigFactory } from '../rabbitmq/rabbitmq.config';
+import { StructuredLoggerService } from '../../common/logging';
 
 export interface InferenceJobData {
   jobId: string;
@@ -33,12 +34,16 @@ export interface InferenceJobData {
 @Injectable()
 export class InferenceQueueService implements OnApplicationShutdown {
   private readonly logger = new Logger(InferenceQueueService.name);
+  private readonly structuredLogger: StructuredLoggerService;
 
   constructor(
     @InjectQueue('inference') private inferenceQueue: Queue,
     @Optional() @Inject(RabbitMQPublisherService) private rabbitMQPublisher: RabbitMQPublisherService,
     @Optional() @Inject(S3Adapter) private s3Adapter: S3Adapter,
-  ) {}
+    structuredLoggerService: StructuredLoggerService,
+  ) {
+    this.structuredLogger = structuredLoggerService.setComponent('InferenceQueueService');
+  }
 
   async addInferenceJob(data: {
     scanId: string;
@@ -59,6 +64,19 @@ export class InferenceQueueService implements OnApplicationShutdown {
     // Log queue implementation type (REQ-18.8)
     this.logger.log(
       `Adding inference job ${jobId} using ${useRabbitMQ ? 'RabbitMQ' : 'Bull'} implementation`
+    );
+
+    // Log queue operation with structured logger (REQ-18.8)
+    this.structuredLogger.logQueueOperation(
+      'add_job',
+      useRabbitMQ ? 'inference.jobs' : 'inference',
+      useRabbitMQ ? 'RabbitMQ' : 'Bull',
+      {
+        job_id: jobId,
+        scan_id: data.scanId,
+        case_id: data.caseId,
+        priority,
+      },
     );
 
     if (useRabbitMQ) {

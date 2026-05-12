@@ -24,6 +24,7 @@ import {
   ScanIngestionMessage,
 } from '../schemas/message.schema';
 import { DicomProcessorService } from '../../scan-queue/dicom-processor.service';
+import { StructuredLoggerService } from '../../../common/logging';
 
 /**
  * Error classification for retry logic
@@ -44,13 +45,17 @@ interface ErrorClassification {
 @Injectable()
 export class ScanIngestionConsumer {
   private readonly logger = new Logger(ScanIngestionConsumer.name);
+  private readonly structuredLogger: StructuredLoggerService;
 
   constructor(
     private readonly dicomProcessor: DicomProcessorService,
+    structuredLoggerService: StructuredLoggerService,
     // TODO: Inject actual services when available
     // private readonly storageService: StorageService,
     // private readonly scansService: ScansService,
-  ) {}
+  ) {
+    this.structuredLogger = structuredLoggerService.setComponent('ScanIngestionConsumer');
+  }
 
   /**
    * Subscribe to scan-ingestion.jobs queue
@@ -88,6 +93,18 @@ export class ScanIngestionConsumer {
         `uploadedBy=${uploadedBy}, fileSize=${fileSize}, fileCount=${fileCount}`,
     );
 
+    // Log message consume event with structured logger
+    this.structuredLogger.logMessageConsume(
+      RABBITMQ_CONFIG.SCAN_INGESTION_QUEUE,
+      scanId,
+      correlationId,
+      {
+        uploaded_by: uploadedBy,
+        file_size: fileSize,
+        file_count: fileCount,
+      },
+    );
+
     try {
       // Validate message schema
       await this.validateMessage(message, correlationId);
@@ -99,6 +116,14 @@ export class ScanIngestionConsumer {
       this.logger.log(
         `[${correlationId}] Successfully processed scan ${scanId}, acknowledging message`,
       );
+
+      // Log message acknowledgment with structured logger
+      this.structuredLogger.logMessageAck(
+        RABBITMQ_CONFIG.SCAN_INGESTION_QUEUE,
+        scanId,
+        correlationId,
+      );
+
       // Message is automatically acknowledged when handler completes successfully
     } catch (error) {
       // Classify error and determine retry strategy
@@ -340,6 +365,15 @@ export class ScanIngestionConsumer {
           `Reason: ${classification.reason}`,
       );
 
+      // Log NACK with requeue using structured logger
+      this.structuredLogger.logMessageNack(
+        RABBITMQ_CONFIG.SCAN_INGESTION_QUEUE,
+        message.scanId,
+        correlationId,
+        true,
+        classification.reason,
+      );
+
       // Throw Nack to requeue the message
       // The @golevelup/nestjs-rabbitmq library will handle the requeue
       throw new Nack(true); // requeue=true
@@ -348,6 +382,15 @@ export class ScanIngestionConsumer {
       this.logger.error(
         `[${correlationId}] Permanent error detected, routing to DLQ for scan ${message.scanId}. ` +
           `Reason: ${classification.reason}`,
+      );
+
+      // Log NACK without requeue using structured logger
+      this.structuredLogger.logMessageNack(
+        RABBITMQ_CONFIG.SCAN_INGESTION_QUEUE,
+        message.scanId,
+        correlationId,
+        false,
+        classification.reason,
       );
 
       // Update scan status to failed

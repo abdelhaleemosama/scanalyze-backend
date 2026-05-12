@@ -21,21 +21,39 @@ export class RabbitMQCircuitBreaker {
   private failureCount = 0;
   private lastFailureTime: Date | null = null;
   private readonly logger = new Logger(RabbitMQCircuitBreaker.name);
+  private structuredLogger: any = null; // Will be set by factory
 
   // Configuration constants
   private readonly FAILURE_THRESHOLD = 5; // Requirement 16.2
   private readonly RESET_TIMEOUT_MS = 60000; // 60 seconds - Requirement 16.4
 
   /**
+   * Set structured logger instance
+   */
+  setStructuredLogger(logger: any): void {
+    this.structuredLogger = logger;
+  }
+
+  /**
    * Record a successful operation
    * Resets failure count and closes circuit if in HALF_OPEN state
    */
   recordSuccess(): void {
+    const oldState = this.state;
     if (this.state === CircuitBreakerState.HALF_OPEN) {
       this.logger.log(
         `Circuit breaker transitioning from HALF_OPEN to CLOSED after successful operation`,
       );
       this.state = CircuitBreakerState.CLOSED;
+      
+      // Log state change with structured logger (REQ-16.5)
+      if (this.structuredLogger) {
+        this.structuredLogger.logCircuitBreakerStateChange(
+          'HALF_OPEN',
+          'CLOSED',
+          'Successful operation after recovery attempt',
+        );
+      }
     }
     this.failureCount = 0;
     this.lastFailureTime = null;
@@ -58,12 +76,26 @@ export class RabbitMQCircuitBreaker {
       this.failureCount >= this.FAILURE_THRESHOLD &&
       this.state === CircuitBreakerState.CLOSED
     ) {
+      const oldState = this.state;
       this.state = CircuitBreakerState.OPEN;
       this.logger.error(
         `Circuit breaker OPENED at ${this.lastFailureTime.toISOString()} - ` +
           `Threshold of ${this.FAILURE_THRESHOLD} consecutive failures exceeded. ` +
           `Reason: ${error.message}`,
       );
+
+      // Log state change with structured logger (REQ-16.5)
+      if (this.structuredLogger) {
+        this.structuredLogger.logCircuitBreakerStateChange(
+          'CLOSED',
+          'OPEN',
+          `Threshold of ${this.FAILURE_THRESHOLD} consecutive failures exceeded: ${error.message}`,
+          {
+            failure_count: this.failureCount,
+            threshold: this.FAILURE_THRESHOLD,
+          },
+        );
+      }
     }
   }
 
@@ -87,6 +119,16 @@ export class RabbitMQCircuitBreaker {
           `Circuit breaker transitioning from OPEN to HALF_OPEN after ${this.RESET_TIMEOUT_MS}ms timeout`,
         );
         this.state = CircuitBreakerState.HALF_OPEN;
+
+        // Log state change with structured logger (REQ-16.5)
+        if (this.structuredLogger) {
+          this.structuredLogger.logCircuitBreakerStateChange(
+            'OPEN',
+            'HALF_OPEN',
+            `Reset timeout of ${this.RESET_TIMEOUT_MS}ms elapsed, testing recovery`,
+          );
+        }
+
         return true;
       }
       return false;
