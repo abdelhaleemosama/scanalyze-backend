@@ -1,6 +1,11 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+  ConflictException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, QueryFailedError } from 'typeorm';
 import { Case } from './entities/case.entity';
 import { Status } from './entities/status.entity';
 import { CaseStatusHistory } from './entities/case-status-history.entity';
@@ -11,6 +16,7 @@ import { createPaginatedResult } from '../../common/pagination/paginated-result.
 import { CurrentUserPayload } from '../../common/decorators/current-user.decorator';
 import { RoleEnum } from '../../common/enums/role.enum';
 import { AssignmentTypeEnum } from '../../common/enums/assignment-type.enum';
+import { CASE_STATUS_NAMES } from './constants/case-status.constants';
 
 @Injectable()
 export class CasesService {
@@ -100,7 +106,7 @@ export class CasesService {
       .createQueryBuilder('case')
       .leftJoinAndSelect('case.patient', 'patient')
       .leftJoinAndSelect('case.assignedDoctor', 'assignedDoctor')
-      .leftJoinAndSelect('case.assignedDoctor.role', 'doctorRole')
+      .leftJoinAndSelect('assignedDoctor.role', 'doctorRole')
       .leftJoinAndSelect('case.specialty', 'specialty')
       .leftJoinAndSelect('case.caseStatus', 'caseStatus')
       .where('case.case_id = :id', { id });
@@ -153,18 +159,18 @@ export class CasesService {
   }
 
   async create(dto: CreateCaseDto) {
-    const pendingStatus = await this.statusRepository.findOne({
-      where: { status_name: 'pending' },
+    const newScanStatus = await this.statusRepository.findOne({
+      where: { status_name: CASE_STATUS_NAMES.NEW_SCAN },
     });
 
-    if (!pendingStatus) {
-      throw new NotFoundException('Pending status not found');
+    if (!newScanStatus) {
+      throw new NotFoundException('New Scan status not found');
     }
 
     const caseRecord = this.caseRepository.create({
       patient_id: dto.patient_id,
       specialty_id: dto.specialty_id || null,
-      case_status_id: pendingStatus.status_id,
+      case_status_id: newScanStatus.status_id,
       assignment_type: dto.assignment_type || AssignmentTypeEnum.MANUAL,
       assigned_doctor_id: null,
     });
@@ -173,7 +179,7 @@ export class CasesService {
 
     await this.caseStatusHistoryRepository.save({
       case_id: savedCase.case_id,
-      status_id: pendingStatus.status_id,
+      status_id: newScanStatus.status_id,
     });
 
     return savedCase;
@@ -215,7 +221,13 @@ export class CasesService {
 
     caseRecord.case_status_id = statusId;
 
-    if (status.status_name === 'completed' || status.status_name === 'archived') {
+    const normalizedStatusName = status.status_name.trim().toLowerCase();
+    const finalizedStatusNames = [
+      CASE_STATUS_NAMES.FINALIZED,
+      CASE_STATUS_NAMES.ARCHIVED,
+    ].map((statusName) => statusName.toLowerCase());
+
+    if (finalizedStatusNames.includes(normalizedStatusName)) {
       caseRecord.finalized_at = new Date();
     }
 
@@ -246,7 +258,22 @@ export class CasesService {
       throw new NotFoundException('Case not found');
     }
 
-    await this.caseRepository.remove(caseRecord);
+    try {
+      await this.caseRepository.manager.transaction(async (manager) => {
+        // A case always has status-history rows; remove them first.
+        await manager.delete(CaseStatusHistory, { case_id: id });
+        await manager.delete(Case, { case_id: id });
+      });
+    } catch (error) {
+      if (error instanceof QueryFailedError && (error as { code?: string }).code === '23503') {
+        throw new ConflictException(
+          'Cannot delete case because it is referenced by related records (scan, report, diagnosis, feedback, or collaboration). Remove dependent records first.',
+        );
+      }
+
+      throw error;
+    }
+
     return { message: 'Case deleted successfully' };
   }
 }

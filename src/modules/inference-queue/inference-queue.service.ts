@@ -1,7 +1,16 @@
-import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationShutdown, Inject, Optional } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
 import { Queue, Job } from 'bull';
 import { v4 as uuidv4 } from 'uuid';
+import { RabbitMQPublisherService } from '../rabbitmq/services/rabbitmq-publisher.service';
+import { S3Adapter } from '../storage/s3.adapter';
+import { 
+  createInferenceJobMessage, 
+  MessagePriority, 
+  SourceMode,
+  JobMetadata 
+} from '../rabbitmq/schemas/message.schema';
+import { RabbitMQConfigFactory } from '../rabbitmq/rabbitmq.config';
 
 export interface InferenceJobData {
   jobId: string;
@@ -27,6 +36,8 @@ export class InferenceQueueService implements OnApplicationShutdown {
 
   constructor(
     @InjectQueue('inference') private inferenceQueue: Queue,
+    @Optional() @Inject(RabbitMQPublisherService) private rabbitMQPublisher: RabbitMQPublisherService,
+    @Optional() @Inject(S3Adapter) private s3Adapter: S3Adapter,
   ) {}
 
   async addInferenceJob(data: {
@@ -37,35 +48,129 @@ export class InferenceQueueService implements OnApplicationShutdown {
     priority?: 'urgent' | 'normal' | 'low';
     metadata: any;
     userId: string;
+    s3Key?: string; // Optional S3 key for regenerating presigned URLs
   }): Promise<{ jobId: string; status: string }> {
     const jobId = uuidv4();
     const priority = data.priority || 'normal';
-    const priorityMap = { urgent: 1, normal: 5, low: 10 };
+    
+    // Check if RabbitMQ is enabled via feature flag (REQ-18.3, REQ-18.4, REQ-18.5)
+    const useRabbitMQ = RabbitMQConfigFactory.isEnabled();
+    
+    // Log queue implementation type (REQ-18.8)
+    this.logger.log(
+      `Adding inference job ${jobId} using ${useRabbitMQ ? 'RabbitMQ' : 'Bull'} implementation`
+    );
 
-    const jobData: InferenceJobData = {
-      jobId,
-      scanId: data.scanId,
-      caseId: data.caseId,
-      modelVersionId: data.modelVersionId,
-      scanUrl: data.scanUrl,
-      callbackUrl: `${process.env.APP_BASE_URL}/api/v1/inference/callback`,
-      priority,
-      metadata: data.metadata,
-      createdAt: new Date().toISOString(),
-      createdBy: data.userId,
-    };
+    if (useRabbitMQ) {
+      // RabbitMQ implementation (REQ-3.5)
+      if (!this.rabbitMQPublisher) {
+        throw new Error('RabbitMQ publisher service is not available');
+      }
 
-    const job = await this.inferenceQueue.add('process-scan', jobData, {
-      jobId,
-      priority: priorityMap[priority],
-    });
+      // Generate S3 presigned URL with 7200 seconds (2 hours) expiry (REQ-9.1, REQ-12.1)
+      let scanUrl = data.scanUrl;
+      if (data.s3Key) {
+        try {
+          scanUrl = await this.s3Adapter.getSignedDownloadUrl(data.s3Key, 7200);
+          this.logger.log(`Generated S3 presigned URL for scan ${data.scanId} with 2-hour expiry`);
+        } catch (error) {
+          this.logger.error(`Failed to generate S3 presigned URL: ${error.message}`);
+          throw error;
+        }
+      }
 
-    this.logger.log(`Added inference job ${jobId} to queue with priority ${priority}`);
+      // Map priority to MessagePriority enum
+      const messagePriority = this.mapPriorityToEnum(priority);
 
-    return {
-      jobId: job.id as string,
-      status: 'queued',
-    };
+      // Add retryCount and maxRetries to metadata (REQ-8.1, REQ-8.2)
+      const jobMetadata: JobMetadata = {
+        ...data.metadata,
+        retryCount: 0,
+        maxRetries: 3,
+      };
+
+      // Create inference job message
+      const message = createInferenceJobMessage({
+        jobId,
+        scanId: data.scanId,
+        caseId: data.caseId,
+        modelVersionId: data.modelVersionId,
+        callbackUrl: `${process.env.APP_BASE_URL}/api/v1/inference/callback`,
+        priority: messagePriority,
+        createdBy: data.userId,
+        metadata: jobMetadata,
+        sourceMode: SourceMode.CLOUD,
+        scanUrl,
+      });
+
+      // Publish message to RabbitMQ with 2-hour expiration (REQ-9.1)
+      const result = await this.rabbitMQPublisher.publishInferenceJob(message, {
+        priority: messagePriority,
+        expiration: 7200000, // 2 hours in milliseconds
+      });
+
+      if (!result.success) {
+        this.logger.error(`Failed to publish inference job to RabbitMQ: ${result.error}`);
+        throw new Error(`Failed to queue inference job: ${result.error}`);
+      }
+
+      this.logger.log(
+        `Published inference job ${jobId} to RabbitMQ with priority ${priority}, ` +
+        `correlationId=${result.correlationId}`
+      );
+
+      return {
+        jobId,
+        status: 'queued',
+      };
+    } else {
+      // Bull implementation (backward compatibility) (REQ-18.4)
+      const priorityMap = { urgent: 1, normal: 5, low: 10 };
+
+      const jobData: InferenceJobData = {
+        jobId,
+        scanId: data.scanId,
+        caseId: data.caseId,
+        modelVersionId: data.modelVersionId,
+        scanUrl: data.scanUrl,
+        callbackUrl: `${process.env.APP_BASE_URL}/api/v1/inference/callback`,
+        priority,
+        metadata: data.metadata,
+        createdAt: new Date().toISOString(),
+        createdBy: data.userId,
+      };
+
+      const job = await this.inferenceQueue.add('process-scan', jobData, {
+        jobId,
+        priority: priorityMap[priority],
+      });
+
+      this.logger.log(`Added inference job ${jobId} to Bull queue with priority ${priority}`);
+
+      return {
+        jobId: job.id as string,
+        status: 'queued',
+      };
+    }
+  }
+
+  /**
+   * Map string priority to MessagePriority enum
+   * 
+   * @param priority - Priority string value
+   * @returns MessagePriority enum value
+   */
+  private mapPriorityToEnum(priority: 'urgent' | 'normal' | 'low'): MessagePriority {
+    switch (priority) {
+      case 'urgent':
+        return MessagePriority.URGENT;
+      case 'normal':
+        return MessagePriority.NORMAL;
+      case 'low':
+        return MessagePriority.LOW;
+      default:
+        return MessagePriority.NORMAL;
+    }
   }
 
   async getJobStatus(jobId: string): Promise<any> {

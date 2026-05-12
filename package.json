@@ -32,6 +32,7 @@
     "@bull-board/api": "^5.10.0",
     "@bull-board/express": "^5.10.0",
     "@bull-board/nestjs": "^5.10.0",
+    "@golevelup/nestjs-rabbitmq": "^4.0.0",
     "@nestjs-modules/ioredis": "^2.0.0",
     "@nestjs/axios": "^3.0.0",
     "@nestjs/bull": "^10.0.0",

@@ -3,6 +3,7 @@ import { AppModule } from './app.module';
 import { createBullBoard } from '@bull-board/api';
 import { BullAdapter } from '@bull-board/api/bullAdapter';
 import { ExpressAdapter } from '@bull-board/express';
+import { CustomValidationPipe } from './common/pipes/validation.pipe';
 
 declare const module: any;
 
@@ -10,6 +11,8 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
   app.enableShutdownHooks();
+
+  app.useGlobalPipes(new CustomValidationPipe());
 
   // Enable CORS
   app.enableCors();

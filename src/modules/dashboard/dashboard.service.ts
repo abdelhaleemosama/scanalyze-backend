@@ -1,12 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { Repository } from 'typeorm';
 import { Case } from '../cases/entities/case.entity';
 import { AiDiagnosis } from '../inference/entities/ai-diagnosis.entity';
 import { DoctorFeedback } from '../feedback/entities/doctor-feedback.entity';
 import { Status } from '../cases/entities/status.entity';
 import { CurrentUserPayload } from '../../common/decorators/current-user.decorator';
 import { RoleEnum } from '../../common/enums/role.enum';
+import { CASE_STATUS_NAMES } from '../cases/constants/case-status.constants';
 
 @Injectable()
 export class DashboardService {
@@ -22,20 +23,18 @@ export class DashboardService {
   ) {}
 
   async getActiveCases(user: CurrentUserPayload, limit: number = 10) {
-    const activeStatuses = await this.statusRepository.find({
-      where: {
-        status_name: In(['pending', 'in_review', 'ai_processing']),
-      },
-    });
-
-    const statusIds = activeStatuses.map((s) => s.status_id);
+    const inactiveStatusNames = [CASE_STATUS_NAMES.FINALIZED, CASE_STATUS_NAMES.ARCHIVED].map(
+      (statusName) => statusName.toLowerCase(),
+    );
 
     const queryBuilder = this.caseRepository
       .createQueryBuilder('case')
       .leftJoinAndSelect('case.patient', 'patient')
       .leftJoinAndSelect('case.caseStatus', 'status')
       .leftJoinAndSelect('case.assignedDoctor', 'doctor')
-      .where('case.case_status_id IN (:...statusIds)', { statusIds });
+      .where('LOWER(status.status_name) NOT IN (:...inactiveStatusNames)', {
+        inactiveStatusNames,
+      });
 
     // Doctors only see their assigned cases
     if (user.role === RoleEnum.DOCTOR) {
@@ -99,7 +98,7 @@ export class DashboardService {
 
   async getFlaggedCases(limit: number = 20) {
     const flaggedStatus = await this.statusRepository.findOne({
-      where: { status_name: 'flagged' },
+      where: { status_name: CASE_STATUS_NAMES.COLLABORATION_PENDING },
     });
 
     if (!flaggedStatus) {

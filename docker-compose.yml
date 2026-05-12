@@ -7,6 +7,7 @@ networks:
 volumes:
   postgres-data:
   redis-data:
+  rabbitmq-data:
 
 services:
   postgres:
@@ -44,6 +45,29 @@ services:
       timeout: 5s
       retries: 5
 
+  rabbitmq:
+    image: rabbitmq:3.12-management-alpine
+    container_name: scanalyze-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-scanalyze}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-scanalyze_password}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-scanalyze}
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: -rabbit log_levels [{connection,error},{default,error}] disk_free_limit 2147483648
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - ./rabbitmq-plugins.conf:/etc/rabbitmq/enabled_plugins:ro
+    networks:
+      - scanalyze-network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
   app:
     build:
       context: .
@@ -65,6 +89,15 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-scanalyze}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-scanalyze_password}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST:-scanalyze}
+      RABBITMQ_EXCHANGE_INFERENCE: ${RABBITMQ_EXCHANGE_INFERENCE:-scanalyze.inference}
+      RABBITMQ_QUEUE_INFERENCE: ${RABBITMQ_QUEUE_INFERENCE:-inference.jobs}
+      RABBITMQ_QUEUE_INFERENCE_DLQ: ${RABBITMQ_QUEUE_INFERENCE_DLQ:-inference.jobs.dlq}
+      ENABLE_RABBITMQ: ${ENABLE_RABBITMQ:-false}
       JWT_SECRET: ${JWT_SECRET}
       JWT_ACCESS_EXPIRY: ${JWT_ACCESS_EXPIRY:-15m}
       JWT_REFRESH_EXPIRY: ${JWT_REFRESH_EXPIRY:-7d}
@@ -83,6 +116,8 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     networks:
       - scanalyze-network

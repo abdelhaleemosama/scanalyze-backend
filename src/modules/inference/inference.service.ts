@@ -1,9 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException, Inject } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
-import { v4 as uuidv4 } from 'uuid';
 import { AiDiagnosis } from './entities/ai-diagnosis.entity';
 import { Visualization } from './entities/visualization.entity';
 import { ModelVersion } from './entities/model-version.entity';
@@ -16,6 +14,7 @@ import { StorageService } from '../storage/storage.service';
 import { InferenceClientService } from './inference-client.service';
 import { AnonymizationService } from './anonymization.service';
 import { InferenceQueueService } from '../inference-queue/inference-queue.service';
+import { CASE_STATUS_NAMES } from '../cases/constants/case-status.constants';
 
 @Injectable()
 export class InferenceService {
@@ -36,10 +35,24 @@ export class InferenceService {
     private inferenceClientService: InferenceClientService,
     private inferenceQueueService: InferenceQueueService,
     private anonymizationService: AnonymizationService,
-    private configService: ConfigService,
     @Inject('REDIS_CLIENT')
     private redisClient: Redis,
   ) {}
+
+  private async resolvePostInferenceStatus(caseId: string): Promise<Status | null> {
+    const caseRecord = await this.caseRepository.findOne({
+      where: { case_id: caseId },
+      select: ['assigned_doctor_id'],
+    });
+
+    const statusName = caseRecord?.assigned_doctor_id
+      ? CASE_STATUS_NAMES.ASSIGNED
+      : CASE_STATUS_NAMES.UNASSIGNED;
+
+    return this.statusRepository.findOne({
+      where: { status_name: statusName },
+    });
+  }
 
   async startInference(dto: StartInferenceDto) {
     const scan = await this.scanRepository.findOne({
@@ -123,7 +136,7 @@ export class InferenceService {
 
     // Update case status to ai_processing
     const aiProcessingStatus = await this.statusRepository.findOne({
-      where: { status_name: 'ai_processing' },
+      where: { status_name: CASE_STATUS_NAMES.AI_PROCESSING },
     });
 
     if (aiProcessingStatus) {
@@ -210,17 +223,11 @@ export class InferenceService {
         }
       }
 
-      const threshold = this.configService.get<number>('INFERENCE_CONFIDENCE_THRESHOLD') || 0.75;
-      const statusName = dto.confidence_score && dto.confidence_score < threshold ? 'flagged' : 'completed';
-
-      const status = await this.statusRepository.findOne({
-        where: { status_name: statusName },
-      });
+      const status = await this.resolvePostInferenceStatus(jobData.caseId);
 
       if (status) {
         await this.caseRepository.update(jobData.caseId, {
           case_status_id: status.status_id,
-          finalized_at: statusName === 'completed' ? new Date() : null,
         });
       }
 
@@ -235,13 +242,11 @@ export class InferenceService {
         findings: dto.error_message || 'Unknown error',
       });
 
-      const flaggedStatus = await this.statusRepository.findOne({
-        where: { status_name: 'flagged' },
-      });
+      const postInferenceStatus = await this.resolvePostInferenceStatus(jobData.caseId);
 
-      if (flaggedStatus) {
+      if (postInferenceStatus) {
         await this.caseRepository.update(jobData.caseId, {
-          case_status_id: flaggedStatus.status_id,
+          case_status_id: postInferenceStatus.status_id,
         });
       }
 
@@ -395,5 +400,76 @@ export class InferenceService {
 
   async getQueueMetrics() {
     return this.inferenceQueueService.getQueueMetrics();
+  }
+
+  /**
+   * Regenerate S3 presigned URL for a job
+   * 
+   * Requirements:
+   * - REQ-12.1: S3 URL regeneration
+   * - REQ-9.1: 2-hour expiry
+   * - REQ-12.3: POST /api/v1/inference/regenerate-url/:jobId endpoint
+   * - REQ-12.4: Validate authentication token
+   * - REQ-12.6: Log regeneration requests
+   * - REQ-12.10: Rate limiting (10 requests per minute per scanId)
+   * 
+   * @param jobId - The job ID to regenerate URL for
+   * @returns New presigned URL with 7200s expiry
+   */
+  async regeneratePresignedUrl(jobId: string) {
+    // Get job data from Redis cache
+    const cachedJob = await this.redisClient.get(`job:${jobId}`);
+
+    if (!cachedJob) {
+      throw new NotFoundException('Job not found');
+    }
+
+    const jobData = JSON.parse(cachedJob);
+    const scanId = jobData.scanId;
+
+    // Rate limiting: 10 requests per minute per scanId (REQ-12.10)
+    const rateLimitKey = `ratelimit:presigned-url:${scanId}`;
+    const currentCount = await this.redisClient.get(rateLimitKey);
+    
+    if (currentCount && parseInt(currentCount) >= 10) {
+      throw new BadRequestException('Rate limit exceeded: maximum 10 requests per minute per scan');
+    }
+
+    // Increment rate limit counter
+    const multi = this.redisClient.multi();
+    multi.incr(rateLimitKey);
+    multi.expire(rateLimitKey, 60); // 1 minute TTL
+    await multi.exec();
+
+    // Get scan details
+    const scan = await this.scanRepository.findOne({
+      where: { scan_id: scanId },
+    });
+
+    if (!scan) {
+      throw new NotFoundException('Scan not found');
+    }
+
+    // Generate new S3 presigned URL with 7200 seconds (2 hours) expiry (REQ-9.1, REQ-12.1)
+    const newPresignedUrl = await this.storageService.getSignedDownloadUrl(scan.file_path, 7200);
+
+    // Log regeneration request (REQ-12.6)
+    console.log(JSON.stringify({
+      timestamp: new Date().toISOString(),
+      level: 'info',
+      component: 'InferenceService',
+      message: 'Presigned URL regenerated',
+      jobId,
+      scanId,
+      caseId: jobData.caseId,
+    }));
+
+    return {
+      jobId,
+      scanId,
+      presignedUrl: newPresignedUrl,
+      expiresIn: 7200, // 2 hours in seconds
+      generatedAt: new Date().toISOString(),
+    };
   }
 }

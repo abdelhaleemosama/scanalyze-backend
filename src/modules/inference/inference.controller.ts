@@ -174,4 +174,24 @@ export class InferenceController {
   async getQueueMetrics() {
     return this.inferenceService.getQueueMetrics();
   }
+
+  @Post('regenerate-url/:jobId')
+  @ApiHeader({ name: 'x-inference-api-key', required: true })
+  @ApiOperation({ summary: 'Regenerate S3 presigned URL for a job (AI Worker use)' })
+  @ApiResponse({ status: 200, description: 'Presigned URL regenerated successfully' })
+  @ApiResponse({ status: 401, description: 'Invalid API key' })
+  @ApiResponse({ status: 404, description: 'Job not found' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
+  async regeneratePresignedUrl(
+    @Headers('x-inference-api-key') apiKey: string,
+    @Param('jobId') jobId: string,
+  ) {
+    const expectedKey = this.configService.get<string>('INFERENCE_CALLBACK_SECRET');
+
+    if (!apiKey || apiKey !== expectedKey) {
+      throw new UnauthorizedException('Invalid API key');
+    }
+
+    return this.inferenceService.regeneratePresignedUrl(jobId);
+  }
 }
