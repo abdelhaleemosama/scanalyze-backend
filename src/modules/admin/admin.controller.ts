@@ -3,6 +3,7 @@ import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagg
 import { AdminService } from './admin.service';
 import { StatusConfigDto } from './dto/status-config.dto';
 import { AssignmentRulesDto } from './dto/assignment-rules.dto';
+import { VisualizationTypeDto } from './dto/visualization-type.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -56,5 +57,19 @@ export class AdminController {
   @ApiResponse({ status: 200, description: 'Assignment rules updated successfully' })
   async updateAssignmentRules(@Body() dto: AssignmentRulesDto) {
     return this.adminService.updateAssignmentRules(dto.rules || {});
+  }
+
+  @Get('visualization-type')
+  @ApiOperation({ summary: 'Get AI visualization type configuration' })
+  @ApiResponse({ status: 200, description: 'Visualization type retrieved successfully' })
+  async getVisualizationType() {
+    return this.adminService.getVisualizationType();
+  }
+
+  @Patch('visualization-type')
+  @ApiOperation({ summary: 'Update AI visualization type configuration' })
+  @ApiResponse({ status: 200, description: 'Visualization type updated successfully' })
+  async updateVisualizationType(@Body() dto: VisualizationTypeDto) {
+    return this.adminService.updateVisualizationType(dto.visualization_type);
   }
 }
