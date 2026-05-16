@@ -15,11 +15,14 @@ import { RabbitMQModule } from '@golevelup/nestjs-rabbitmq';
 import { RabbitMQConfigFactory, RABBITMQ_CONFIG } from './rabbitmq.config';
 import { RabbitMQPublisherService } from './services/rabbitmq-publisher.service';
 import { DLQAdminService } from './services/dlq-admin.service';
+import { PrometheusMetricsService } from './services/prometheus-metrics.service';
 import { CallbackRetryConsumer } from './consumers/callback-retry.consumer';
 import { ScanIngestionConsumer } from './consumers/scan-ingestion.consumer';
 import { DLQAdminController } from './controllers/dlq-admin.controller';
+import { MetricsController } from './controllers/metrics.controller';
 import { InferenceModule } from '../inference/inference.module';
 import { ScanQueueModule } from '../scan-queue/scan-queue.module';
+import { LoggingModule } from '../../common/logging';
 
 @Module({
   imports: [
@@ -53,6 +56,8 @@ import { ScanQueueModule } from '../scan-queue/scan-queue.module';
             // Requirement 2.9: Configure dead letter exchange and routing key
             {
               name: RABBITMQ_CONFIG.INFERENCE_QUEUE,
+              exchange: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
+              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_INFERENCE,
               options: {
                 durable: true,
                 arguments: {
@@ -66,6 +71,8 @@ import { ScanQueueModule } from '../scan-queue/scan-queue.module';
             // Requirement 2.4: Queue "inference.jobs.dlq" with durable=true
             {
               name: RABBITMQ_CONFIG.INFERENCE_DLQ,
+              exchange: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
+              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_INFERENCE_FAILED,
               options: {
                 durable: true,
               },
@@ -73,6 +80,8 @@ import { ScanQueueModule } from '../scan-queue/scan-queue.module';
             // Requirement 2.5: Queue "scan-ingestion.jobs" with durable=true
             {
               name: RABBITMQ_CONFIG.SCAN_INGESTION_QUEUE,
+              exchange: RABBITMQ_CONFIG.SCAN_INGESTION_EXCHANGE,
+              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_SCAN,
               options: {
                 durable: true,
                 arguments: {
@@ -85,6 +94,8 @@ import { ScanQueueModule } from '../scan-queue/scan-queue.module';
             // Requirement 2.6: Queue "scan-ingestion.jobs.dlq" with durable=true
             {
               name: RABBITMQ_CONFIG.SCAN_INGESTION_DLQ,
+              exchange: RABBITMQ_CONFIG.SCAN_INGESTION_EXCHANGE,
+              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_SCAN_FAILED,
               options: {
                 durable: true,
               },
@@ -97,33 +108,7 @@ import { ScanQueueModule } from '../scan-queue/scan-queue.module';
               },
             },
           ],
-          // Requirement 2.7-2.8: Bind queues to exchanges with routing keys
-          bindings: [
-            // Requirement 2.7: Bind "inference.jobs" to "scanalyze.inference" with routing key "job.inference"
-            {
-              exchange: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
-              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_INFERENCE,
-              queue: RABBITMQ_CONFIG.INFERENCE_QUEUE,
-            },
-            // Requirement 2.8: Bind "inference.jobs.dlq" to "scanalyze.inference" with routing key "job.inference.failed"
-            {
-              exchange: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
-              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_INFERENCE_FAILED,
-              queue: RABBITMQ_CONFIG.INFERENCE_DLQ,
-            },
-            // Bind scan ingestion queue to scan ingestion exchange
-            {
-              exchange: RABBITMQ_CONFIG.SCAN_INGESTION_EXCHANGE,
-              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_SCAN,
-              queue: RABBITMQ_CONFIG.SCAN_INGESTION_QUEUE,
-            },
-            // Bind scan ingestion DLQ to scan ingestion exchange
-            {
-              exchange: RABBITMQ_CONFIG.SCAN_INGESTION_EXCHANGE,
-              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_SCAN_FAILED,
-              queue: RABBITMQ_CONFIG.SCAN_INGESTION_DLQ,
-            },
-          ],
+
         };
       },
     }),
@@ -133,9 +118,11 @@ import { ScanQueueModule } from '../scan-queue/scan-queue.module';
     // Import ScanQueueModule to access DicomProcessorService for scan ingestion consumer
     // Using forwardRef to avoid circular dependency since ScanQueueModule imports RabbitmqModule
     forwardRef(() => ScanQueueModule),
+    // Import LoggingModule for structured logging
+    LoggingModule,
   ],
-  controllers: [DLQAdminController],
-  providers: [RabbitMQPublisherService, DLQAdminService, CallbackRetryConsumer, ScanIngestionConsumer],
-  exports: [RabbitMQModule, RabbitMQPublisherService, DLQAdminService],
+  controllers: [DLQAdminController, MetricsController],
+  providers: [RabbitMQPublisherService, DLQAdminService, PrometheusMetricsService, CallbackRetryConsumer, ScanIngestionConsumer],
+  exports: [RabbitMQModule, RabbitMQPublisherService, DLQAdminService, PrometheusMetricsService],
 })
 export class RabbitmqModule {}

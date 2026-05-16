@@ -22,6 +22,8 @@ import {
   MessagePriority,
 } from '../schemas/message.schema';
 import { RABBITMQ_CONFIG, RabbitMQConfigFactory } from '../rabbitmq.config';
+import { StructuredLoggerService } from '../../../common/logging';
+import { PrometheusMetricsService } from './prometheus-metrics.service';
 
 /**
  * Options for publishing messages
@@ -81,9 +83,16 @@ export interface PublishResult {
 @Injectable()
 export class RabbitMQPublisherService {
   private readonly logger = new Logger(RabbitMQPublisherService.name);
+  private readonly structuredLogger: StructuredLoggerService;
   private readonly circuitBreaker = RabbitMQConfigFactory.getCircuitBreaker();
 
-  constructor(private readonly amqpConnection: AmqpConnection) {}
+  constructor(
+    private readonly amqpConnection: AmqpConnection,
+    structuredLoggerService: StructuredLoggerService,
+    private readonly metricsService: PrometheusMetricsService,
+  ) {
+    this.structuredLogger = structuredLoggerService.setComponent('RabbitMQPublisher');
+  }
 
   /**
    * Publish an inference job message to the inference exchange
@@ -107,6 +116,11 @@ export class RabbitMQPublisherService {
     if (!this.circuitBreaker.allowRequest()) {
       const error = 'Circuit breaker is OPEN - RabbitMQ is unavailable';
       this.logger.error(error);
+      this.structuredLogger.error(error, undefined, {
+        event_type: 'circuit_breaker_blocked',
+        exchange: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
+        routing_key: RABBITMQ_CONFIG.ROUTING_KEY_INFERENCE,
+      });
       return {
         success: false,
         error,
@@ -163,11 +177,30 @@ export class RabbitMQPublisherService {
     let lastError: Error | null = null;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      // Start timing the publish operation (REQ-14.3)
+      const endTimer = this.metricsService.startPublishTimer(
+        RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
+        RABBITMQ_CONFIG.ROUTING_KEY_INFERENCE,
+      );
+
       try {
         // Log publish attempt
         this.logger.log(
           `Publishing inference job message (attempt ${attempt + 1}/${maxRetries + 1}): ` +
           `jobId=${message.jobId}, correlationId=${correlationId}, priority=${message.priority}`,
+        );
+
+        this.structuredLogger.logQueueOperation(
+          'publish',
+          RABBITMQ_CONFIG.INFERENCE_QUEUE,
+          'RabbitMQ',
+          {
+            job_id: message.jobId,
+            correlation_id: correlationId,
+            priority: message.priority,
+            attempt: attempt + 1,
+            max_attempts: maxRetries + 1,
+          },
         );
 
         // Publish message to exchange with routing key (REQ-3.5)
@@ -178,13 +211,34 @@ export class RabbitMQPublisherService {
           messageProperties,
         );
 
+        // Stop timer and record success
+        endTimer();
+
         // Record success in circuit breaker
         this.circuitBreaker.recordSuccess();
+
+        // Record successful publish in metrics (REQ-14.2)
+        this.metricsService.recordMessagePublished(
+          RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
+          RABBITMQ_CONFIG.ROUTING_KEY_INFERENCE,
+          'success',
+        );
 
         // Log successful publish
         this.logger.log(
           `Successfully published inference job message: ` +
           `jobId=${message.jobId}, correlationId=${correlationId}`,
+        );
+
+        this.structuredLogger.logMessagePublish(
+          RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
+          RABBITMQ_CONFIG.ROUTING_KEY_INFERENCE,
+          message.jobId,
+          correlationId,
+          {
+            priority: message.priority,
+            attempt: attempt + 1,
+          },
         );
 
         return {
@@ -194,10 +248,20 @@ export class RabbitMQPublisherService {
           retryAttempts: attempt,
         };
       } catch (error) {
+        // Stop timer
+        endTimer();
+
         lastError = error;
         
         // Record failure in circuit breaker
         this.circuitBreaker.recordFailure(error);
+
+        // Record failed publish in metrics (REQ-14.2)
+        this.metricsService.recordMessagePublished(
+          RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
+          RABBITMQ_CONFIG.ROUTING_KEY_INFERENCE,
+          'failure',
+        );
 
         // Log error
         this.logger.error(

@@ -1,4 +1,4 @@
-import { IsString, IsOptional } from 'class-validator';
+import { IsBoolean, IsString, IsOptional } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateReportDto {
@@ -6,4 +6,9 @@ export class UpdateReportDto {
   @IsString()
   @IsOptional()
   content?: string;
+
+  @ApiPropertyOptional({ description: 'Whether this report is final' })
+  @IsBoolean()
+  @IsOptional()
+  is_final?: boolean;
 }

@@ -28,12 +28,17 @@ export class Collaboration {
   @Column({ type: 'timestamp', nullable: false })
   expiry_timestamp!: Date;
 
+  /**
+   * Stores collaborator comments as a JSON array:
+   * [{ author: string, text: string, time: ISO string }]
+   */
   @Column({ type: 'text', nullable: true })
   opinion!: string | null;
 
   @Column({ type: 'text', nullable: true })
   message!: string | null;
 
+  /** Optional label set by the doctor — e.g. a team or department name */
   @Column({ type: 'varchar', nullable: false })
   collaborator_name!: string;
 

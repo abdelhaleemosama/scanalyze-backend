@@ -1,4 +1,4 @@
-import { IsUUID, IsString, IsNotEmpty, IsDateString, IsOptional } from 'class-validator';
+import { IsUUID, IsString, IsNotEmpty, IsOptional } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CreateCollaborationDto {
@@ -7,18 +7,10 @@ export class CreateCollaborationDto {
   @IsNotEmpty()
   case_id!: string;
 
-  @ApiProperty({ description: 'Collaborator name', example: 'Dr. Jane Smith' })
-  @IsString()
-  @IsNotEmpty()
-  collaborator_name!: string;
-
-  @ApiProperty({ description: 'Expiry timestamp', example: '2024-12-31T23:59:59Z' })
-  @IsDateString()
-  @IsNotEmpty()
-  expiry_timestamp!: string;
-
-  @ApiProperty({ description: 'Optional message for the collaborator', example: 'Please review this case urgently', required: false })
+  @ApiProperty({ description: 'Optional message for collaborators', example: 'Please review this case urgently', required: false })
   @IsString()
   @IsOptional()
   message?: string;
 }
+
+

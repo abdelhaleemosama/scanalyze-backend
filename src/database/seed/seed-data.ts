@@ -77,11 +77,12 @@ export const rolePermissionMap: Record<string, string[] | string> = {
 };
 
 export const seedSpecialties = [
-  { name: 'Radiology' },
-  { name: 'Neurology' },
-  { name: 'Cardiology' },
-  { name: 'Oncology' },
-  { name: 'General' },
+  { name: 'General Radiology' },
+  { name: 'Neuroradiology' },
+  { name: 'Cardiovascular Radiology' },
+  { name: 'Musculoskeletal Radiology' },
+  { name: 'Pediatric Radiology' },
+  { name: 'Interventional Radiology' },
 ];
 
 export const seedStatuses = [
@@ -100,18 +101,49 @@ export const seedUsers = [
     email: 'admin@scanalyze.com',
     password: 'Admin@1234',
     role: 'admin',
+    specialties: [],
   },
   {
-    username: 'dr_smith',
-    email: 'dr.smith@scanalyze.com',
+    username: 'dr_haleem',
+    email: 'dr.haleem@scanalyze.com',
     password: 'Doctor@1234',
     role: 'doctor',
+    specialties: ['General Radiology', 'Pediatric Radiology'],
   },
   {
     username: 'ai_eng',
     email: 'ai.eng@scanalyze.com',
     password: 'AiEng@1234',
     role: 'ai_engineer',
+    specialties: [],
+  },
+  {
+    username: 'dr_sara',
+    email: 'dr.sara@scanalyze.com',
+    password: 'Doctor@1234',
+    role: 'doctor',
+    specialties: ['Neuroradiology'],
+  },
+  {
+    username: 'dr_mohamed',
+    email: 'dr.mohamed@scanalyze.com',
+    password: 'Doctor@1234',
+    role: 'doctor',
+    specialties: ['Cardiovascular Radiology', 'Interventional Radiology'],
+  },
+  {
+    username: 'dr_nour',
+    email: 'dr.nour@scanalyze.com',
+    password: 'Doctor@1234',
+    role: 'doctor',
+    specialties: ['Musculoskeletal Radiology'],
+  },
+  {
+    username: 'dr_omar',
+    email: 'dr.omar@scanalyze.com',
+    password: 'Doctor@1234',
+    role: 'doctor',
+    specialties: ['General Radiology'],
   },
 ];
 
@@ -145,5 +177,74 @@ export const seedModelVersionData = [
     },
     is_active: false,
     deployment_date: new Date('2025-11-01'),
+  },
+];
+
+export const seedPatients = [
+  {
+    clinic_id: 'P-0000001',
+    name: 'John Doe',
+    date_of_birth: new Date('1980-05-15'),
+    gender: 'M',
+  },
+  {
+    clinic_id: 'P-0000002',
+    name: 'Jane Smith',
+    date_of_birth: new Date('1992-10-22'),
+    gender: 'F',
+  },
+  {
+    clinic_id: 'P-0000003',
+    name: 'Michael Johnson',
+    date_of_birth: new Date('1975-03-08'),
+    gender: 'M',
+  },
+  {
+    clinic_id: 'P-0000004',
+    name: 'Emily Davis',
+    date_of_birth: new Date('1988-11-30'),
+    gender: 'F',
+  },
+];
+
+export const seedCases = [
+  {
+    clinic_id: 'P-0000001',
+    assigned_doctor_username: 'dr_haleem',
+    status_name: 'Assigned',
+  },
+  {
+    clinic_id: 'P-0000002',
+    assigned_doctor_username: 'dr_sara',
+    status_name: 'Collaboration Pending',
+  },
+  {
+    clinic_id: 'P-0000003',
+    assigned_doctor_username: 'dr_mohamed',
+    status_name: 'Finalized',
+  },
+  {
+    clinic_id: 'P-0000004',
+    assigned_doctor_username: null,
+    status_name: 'Unassigned',
+  },
+];
+
+export const seedScans = [
+  {
+    file_path: 'patient_1', // Used as the key for google drive anonymized folder
+    storage_location: 'gdrive',
+  },
+  {
+    file_path: 'patient_2',
+    storage_location: 'gdrive',
+  },
+  {
+    file_path: 'patient_3',
+    storage_location: 'gdrive',
+  },
+  {
+    file_path: 'patient_4',
+    storage_location: 'gdrive',
   },
 ];

@@ -23,6 +23,7 @@ import { CollaborationModule } from './modules/collaboration/collaboration.modul
 // Queue Modules
 import { InferenceQueueModule } from './modules/inference-queue/inference-queue.module';
 import { ScanQueueModule } from './modules/scan-queue/scan-queue.module';
+import { RabbitmqModule } from './modules/rabbitmq/rabbitmq.module';
 
 // Utility Modules
 import { StorageModule } from './modules/storage/storage.module';
@@ -38,6 +39,7 @@ import redisConfig from './config/redis.config';
 import s3Config from './config/s3.config';
 import jwtConfig from './config/jwt.config';
 import { LoggingMiddleware } from './common/middleware/logging.middleware';
+import { LoggingModule } from './common/logging';
 
 @Module({
   imports: [
@@ -80,6 +82,7 @@ import { LoggingMiddleware } from './common/middleware/logging.middleware';
     RedisModule,
     AuthModule,
     UsersModule,
+    LoggingModule,
 
     // Business Modules
     PatientsModule,
@@ -93,6 +96,7 @@ import { LoggingMiddleware } from './common/middleware/logging.middleware';
     // Queue Modules
     InferenceQueueModule,
     ScanQueueModule,
+    RabbitmqModule,
 
     // Utility Modules
     StorageModule,

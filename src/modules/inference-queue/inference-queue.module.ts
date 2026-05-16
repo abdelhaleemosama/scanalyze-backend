@@ -1,9 +1,10 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { BullModule } from '@nestjs/bull';
 import { InferenceQueueService } from './inference-queue.service';
 import { InferenceQueueProcessor } from './inference-queue.processor';
 import { RabbitmqModule } from '../rabbitmq/rabbitmq.module';
 import { StorageModule } from '../storage/storage.module';
+import { AdminModule } from '../admin/admin.module';
 
 @Module({
   imports: [
@@ -20,8 +21,9 @@ import { StorageModule } from '../storage/storage.module';
         removeOnFail: 500,
       },
     }),
-    RabbitmqModule, // Import RabbitMQ module for RabbitMQPublisherService
+    forwardRef(() => RabbitmqModule), // Import RabbitMQ module for RabbitMQPublisherService
     StorageModule, // Import Storage module for S3Adapter
+    AdminModule,
   ],
   providers: [InferenceQueueService, InferenceQueueProcessor],
   exports: [InferenceQueueService],

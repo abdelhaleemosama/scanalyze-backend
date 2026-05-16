@@ -8,6 +8,8 @@ import {
   MessagePriority 
 } from '../rabbitmq/schemas/message.schema';
 import { RabbitMQConfigFactory } from '../rabbitmq/rabbitmq.config';
+import { AdminService } from '../admin/admin.service';
+import { VisualizationTypeEnum } from '../../common/enums/visualization-type.enum';
 
 export interface ScanIngestionJobData {
   jobId: string;
@@ -17,10 +19,12 @@ export interface ScanIngestionJobData {
   fileS3Key: string;
   fileS3Bucket: string;
   uploadedBy: string;
+  visualizationType: VisualizationTypeEnum;
   metadata: {
     originalFilename: string;
     fileSize: number;
     uploadedAt: string;
+    visualizationType: VisualizationTypeEnum;
   };
 }
 
@@ -31,6 +35,7 @@ export class ScanQueueService implements OnApplicationShutdown {
   constructor(
     @InjectQueue('scan-ingestion') private scanQueue: Queue,
     @Optional() @Inject(RabbitMQPublisherService) private rabbitMQPublisher: RabbitMQPublisherService,
+    private adminService: AdminService,
   ) {}
 
   async addScanJob(data: {
@@ -44,6 +49,7 @@ export class ScanQueueService implements OnApplicationShutdown {
     userId: string;
   }): Promise<{ jobId: string; status: string }> {
     const jobId = uuidv4();
+    const { visualization_type: visualizationType } = await this.adminService.getVisualizationType();
 
     // Check if RabbitMQ is enabled via feature flag (REQ-1.1, REQ-18.3, REQ-18.4, REQ-18.5)
     const useRabbitMQ = RabbitMQConfigFactory.isEnabled();
@@ -75,7 +81,9 @@ export class ScanQueueService implements OnApplicationShutdown {
           fileS3Key: data.fileS3Key,
           fileS3Bucket: data.fileS3Bucket,
           originalFilename: data.originalFilename,
+          visualizationType,
         },
+        visualizationType,
       });
 
       // Publish message to RabbitMQ with 10-minute TTL (REQ-22.4)
@@ -108,10 +116,12 @@ export class ScanQueueService implements OnApplicationShutdown {
         fileS3Key: data.fileS3Key,
         fileS3Bucket: data.fileS3Bucket,
         uploadedBy: data.userId,
+        visualizationType,
         metadata: {
           originalFilename: data.originalFilename,
           fileSize: data.fileSize,
           uploadedAt: new Date().toISOString(),
+          visualizationType,
         },
       };
 

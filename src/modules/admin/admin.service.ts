@@ -2,12 +2,22 @@ import { Injectable, NotFoundException, ConflictException } from '@nestjs/common
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Status } from '../cases/entities/status.entity';
+import { VisualizationTypeEnum } from '../../common/enums/visualization-type.enum';
+import { SystemSetting } from './entities/system-setting.entity';
+
+export const SYSTEM_SETTING_KEYS = {
+  VISUALIZATION_TYPE: 'visualization_type',
+} as const;
+
+export const DEFAULT_VISUALIZATION_TYPE = VisualizationTypeEnum.HEATMAP;
 
 @Injectable()
 export class AdminService {
   constructor(
     @InjectRepository(Status)
     private statusRepository: Repository<Status>,
+    @InjectRepository(SystemSetting)
+    private systemSettingRepository: Repository<SystemSetting>,
   ) {}
 
   async getStatuses() {
@@ -72,6 +82,30 @@ export class AdminService {
     return {
       message: 'Assignment rules updated successfully',
       rules,
+    };
+  }
+
+  async getVisualizationType() {
+    const setting = await this.systemSettingRepository.findOne({
+      where: { key: SYSTEM_SETTING_KEYS.VISUALIZATION_TYPE },
+    });
+
+    return {
+      visualization_type: (setting?.value as VisualizationTypeEnum) || DEFAULT_VISUALIZATION_TYPE,
+    };
+  }
+
+  async updateVisualizationType(visualizationType: VisualizationTypeEnum) {
+    const setting = this.systemSettingRepository.create({
+      key: SYSTEM_SETTING_KEYS.VISUALIZATION_TYPE,
+      value: visualizationType,
+    });
+
+    await this.systemSettingRepository.save(setting);
+
+    return {
+      message: 'Visualization type updated successfully',
+      visualization_type: visualizationType,
     };
   }
 }

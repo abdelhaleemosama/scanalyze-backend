@@ -21,21 +21,39 @@ export class RabbitMQCircuitBreaker {
   private failureCount = 0;
   private lastFailureTime: Date | null = null;
   private readonly logger = new Logger(RabbitMQCircuitBreaker.name);
+  private structuredLogger: any = null; // Will be set by factory
 
   // Configuration constants
   private readonly FAILURE_THRESHOLD = 5; // Requirement 16.2
   private readonly RESET_TIMEOUT_MS = 60000; // 60 seconds - Requirement 16.4
 
   /**
+   * Set structured logger instance
+   */
+  setStructuredLogger(logger: any): void {
+    this.structuredLogger = logger;
+  }
+
+  /**
    * Record a successful operation
    * Resets failure count and closes circuit if in HALF_OPEN state
    */
   recordSuccess(): void {
+    const oldState = this.state;
     if (this.state === CircuitBreakerState.HALF_OPEN) {
       this.logger.log(
         `Circuit breaker transitioning from HALF_OPEN to CLOSED after successful operation`,
       );
       this.state = CircuitBreakerState.CLOSED;
+      
+      // Log state change with structured logger (REQ-16.5)
+      if (this.structuredLogger) {
+        this.structuredLogger.logCircuitBreakerStateChange(
+          'HALF_OPEN',
+          'CLOSED',
+          'Successful operation after recovery attempt',
+        );
+      }
     }
     this.failureCount = 0;
     this.lastFailureTime = null;
@@ -58,12 +76,26 @@ export class RabbitMQCircuitBreaker {
       this.failureCount >= this.FAILURE_THRESHOLD &&
       this.state === CircuitBreakerState.CLOSED
     ) {
+      const oldState = this.state;
       this.state = CircuitBreakerState.OPEN;
       this.logger.error(
         `Circuit breaker OPENED at ${this.lastFailureTime.toISOString()} - ` +
           `Threshold of ${this.FAILURE_THRESHOLD} consecutive failures exceeded. ` +
           `Reason: ${error.message}`,
       );
+
+      // Log state change with structured logger (REQ-16.5)
+      if (this.structuredLogger) {
+        this.structuredLogger.logCircuitBreakerStateChange(
+          'CLOSED',
+          'OPEN',
+          `Threshold of ${this.FAILURE_THRESHOLD} consecutive failures exceeded: ${error.message}`,
+          {
+            failure_count: this.failureCount,
+            threshold: this.FAILURE_THRESHOLD,
+          },
+        );
+      }
     }
   }
 
@@ -87,6 +119,16 @@ export class RabbitMQCircuitBreaker {
           `Circuit breaker transitioning from OPEN to HALF_OPEN after ${this.RESET_TIMEOUT_MS}ms timeout`,
         );
         this.state = CircuitBreakerState.HALF_OPEN;
+
+        // Log state change with structured logger (REQ-16.5)
+        if (this.structuredLogger) {
+          this.structuredLogger.logCircuitBreakerStateChange(
+            'OPEN',
+            'HALF_OPEN',
+            `Reset timeout of ${this.RESET_TIMEOUT_MS}ms elapsed, testing recovery`,
+          );
+        }
+
         return true;
       }
       return false;
@@ -176,27 +218,40 @@ export class RabbitMQConfigFactory {
    * Create RabbitMQ configuration with connection retry and circuit breaker
    * Requirement 15.1-15.8: Read environment variables with defaults
    * Requirement 16.1: Exponential backoff (1s, 2s, 4s, 8s, 16s, 32s)
+   * Supports CloudAMQP connection URL or individual parameters
    */
   static createConfig(): RabbitMQConfig {
     // Validate required configuration
     this.validateConfig();
 
-    // Read environment variables with defaults (Requirements 15.1-15.8)
-    const host = process.env.RABBITMQ_HOST || 'localhost';
-    const port = parseInt(process.env.RABBITMQ_PORT || '5672', 10);
-    const username = process.env.RABBITMQ_USER || 'scanalyze';
-    const password = process.env.RABBITMQ_PASSWORD!; // Already validated
-    const vhost = process.env.RABBITMQ_VHOST || 'scanalyze';
+    let uri: string;
 
-    // Connection URI
-    const uri = `amqp://${username}:${password}@${host}:${port}/${vhost}`;
+    // Check if CloudAMQP URL is provided (takes precedence)
+    const cloudamqpUrl = process.env.CLOUDAMQP_URL;
+    
+    if (cloudamqpUrl) {
+      uri = cloudamqpUrl;
+      this.logger.log('Using CloudAMQP connection URL');
+    } else {
+      // Read environment variables with defaults (Requirements 15.1-15.8)
+      const host = process.env.RABBITMQ_HOST || 'localhost';
+      const port = parseInt(process.env.RABBITMQ_PORT || '5672', 10);
+      const username = process.env.RABBITMQ_USER || 'scanalyze';
+      const password = process.env.RABBITMQ_PASSWORD!; // Already validated
+      const vhost = process.env.RABBITMQ_VHOST || 'scanalyze';
+      const useTls = process.env.RABBITMQ_USE_TLS === 'true';
 
-    this.logger.log(
-      `RabbitMQ configuration created: host=${host}, port=${port}, user=${username}, vhost=${vhost}`,
-    );
+      // Connection URI with TLS support
+      const protocol = useTls ? 'amqps' : 'amqp';
+      uri = `${protocol}://${username}:${password}@${host}:${port}/${vhost}`;
+
+      this.logger.log(
+        `RabbitMQ configuration created: host=${host}, port=${port}, user=${username}, vhost=${vhost}, tls=${useTls}`,
+      );
+    }
 
     // Requirement 16.1: Connection retry with exponential backoff
-    const connectionInitOptions = {
+    const connectionInitOptions: any = {
       wait: true,
       timeout: 30000, // 30 seconds initial connection timeout
       reject: false, // Don't reject on connection failure, keep retrying
