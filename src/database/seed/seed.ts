@@ -6,6 +6,7 @@ import { seedSpecialties } from '../seeders/specialty.seeder';
 import { seedStatuses } from '../seeders/status.seeder';
 import { seedUsers } from '../seeders/user.seeder';
 import { seedModelVersions } from '../seeders/model-version.seeder';
+import { seedMockData } from '../seeders/mock-data.seeder';
 
 async function seed() {
   console.log('========================================');
@@ -38,6 +39,9 @@ async function seed() {
 
     // Seed model versions
     await seedModelVersions(dataSource);
+
+    // Seed comprehensive mock data (patients, cases, scans, diagnoses, reports)
+    await seedMockData(dataSource);
 
     console.log('\n========================================');
     console.log('Seed completed successfully!');
