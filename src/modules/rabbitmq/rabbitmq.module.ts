@@ -56,6 +56,8 @@ import { LoggingModule } from '../../common/logging';
             // Requirement 2.9: Configure dead letter exchange and routing key
             {
               name: RABBITMQ_CONFIG.INFERENCE_QUEUE,
+              exchange: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
+              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_INFERENCE,
               options: {
                 durable: true,
                 arguments: {
@@ -69,6 +71,8 @@ import { LoggingModule } from '../../common/logging';
             // Requirement 2.4: Queue "inference.jobs.dlq" with durable=true
             {
               name: RABBITMQ_CONFIG.INFERENCE_DLQ,
+              exchange: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
+              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_INFERENCE_FAILED,
               options: {
                 durable: true,
               },
@@ -76,6 +80,8 @@ import { LoggingModule } from '../../common/logging';
             // Requirement 2.5: Queue "scan-ingestion.jobs" with durable=true
             {
               name: RABBITMQ_CONFIG.SCAN_INGESTION_QUEUE,
+              exchange: RABBITMQ_CONFIG.SCAN_INGESTION_EXCHANGE,
+              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_SCAN,
               options: {
                 durable: true,
                 arguments: {
@@ -88,6 +94,8 @@ import { LoggingModule } from '../../common/logging';
             // Requirement 2.6: Queue "scan-ingestion.jobs.dlq" with durable=true
             {
               name: RABBITMQ_CONFIG.SCAN_INGESTION_DLQ,
+              exchange: RABBITMQ_CONFIG.SCAN_INGESTION_EXCHANGE,
+              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_SCAN_FAILED,
               options: {
                 durable: true,
               },
@@ -100,33 +108,7 @@ import { LoggingModule } from '../../common/logging';
               },
             },
           ],
-          // Requirement 2.7-2.8: Bind queues to exchanges with routing keys
-          bindings: [
-            // Requirement 2.7: Bind "inference.jobs" to "scanalyze.inference" with routing key "job.inference"
-            {
-              exchange: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
-              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_INFERENCE,
-              queue: RABBITMQ_CONFIG.INFERENCE_QUEUE,
-            },
-            // Requirement 2.8: Bind "inference.jobs.dlq" to "scanalyze.inference" with routing key "job.inference.failed"
-            {
-              exchange: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
-              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_INFERENCE_FAILED,
-              queue: RABBITMQ_CONFIG.INFERENCE_DLQ,
-            },
-            // Bind scan ingestion queue to scan ingestion exchange
-            {
-              exchange: RABBITMQ_CONFIG.SCAN_INGESTION_EXCHANGE,
-              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_SCAN,
-              queue: RABBITMQ_CONFIG.SCAN_INGESTION_QUEUE,
-            },
-            // Bind scan ingestion DLQ to scan ingestion exchange
-            {
-              exchange: RABBITMQ_CONFIG.SCAN_INGESTION_EXCHANGE,
-              routingKey: RABBITMQ_CONFIG.ROUTING_KEY_SCAN_FAILED,
-              queue: RABBITMQ_CONFIG.SCAN_INGESTION_DLQ,
-            },
-          ],
+
         };
       },
     }),

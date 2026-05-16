@@ -218,27 +218,40 @@ export class RabbitMQConfigFactory {
    * Create RabbitMQ configuration with connection retry and circuit breaker
    * Requirement 15.1-15.8: Read environment variables with defaults
    * Requirement 16.1: Exponential backoff (1s, 2s, 4s, 8s, 16s, 32s)
+   * Supports CloudAMQP connection URL or individual parameters
    */
   static createConfig(): RabbitMQConfig {
     // Validate required configuration
     this.validateConfig();
 
-    // Read environment variables with defaults (Requirements 15.1-15.8)
-    const host = process.env.RABBITMQ_HOST || 'localhost';
-    const port = parseInt(process.env.RABBITMQ_PORT || '5672', 10);
-    const username = process.env.RABBITMQ_USER || 'scanalyze';
-    const password = process.env.RABBITMQ_PASSWORD!; // Already validated
-    const vhost = process.env.RABBITMQ_VHOST || 'scanalyze';
+    let uri: string;
 
-    // Connection URI
-    const uri = `amqp://${username}:${password}@${host}:${port}/${vhost}`;
+    // Check if CloudAMQP URL is provided (takes precedence)
+    const cloudamqpUrl = process.env.CLOUDAMQP_URL;
+    
+    if (cloudamqpUrl) {
+      uri = cloudamqpUrl;
+      this.logger.log('Using CloudAMQP connection URL');
+    } else {
+      // Read environment variables with defaults (Requirements 15.1-15.8)
+      const host = process.env.RABBITMQ_HOST || 'localhost';
+      const port = parseInt(process.env.RABBITMQ_PORT || '5672', 10);
+      const username = process.env.RABBITMQ_USER || 'scanalyze';
+      const password = process.env.RABBITMQ_PASSWORD!; // Already validated
+      const vhost = process.env.RABBITMQ_VHOST || 'scanalyze';
+      const useTls = process.env.RABBITMQ_USE_TLS === 'true';
 
-    this.logger.log(
-      `RabbitMQ configuration created: host=${host}, port=${port}, user=${username}, vhost=${vhost}`,
-    );
+      // Connection URI with TLS support
+      const protocol = useTls ? 'amqps' : 'amqp';
+      uri = `${protocol}://${username}:${password}@${host}:${port}/${vhost}`;
+
+      this.logger.log(
+        `RabbitMQ configuration created: host=${host}, port=${port}, user=${username}, vhost=${vhost}, tls=${useTls}`,
+      );
+    }
 
     // Requirement 16.1: Connection retry with exponential backoff
-    const connectionInitOptions = {
+    const connectionInitOptions: any = {
       wait: true,
       timeout: 30000, // 30 seconds initial connection timeout
       reject: false, // Don't reject on connection failure, keep retrying

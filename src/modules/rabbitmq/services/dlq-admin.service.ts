@@ -496,7 +496,7 @@ export class DLQAdminService {
     return xDeath.map(death => ({
       reason: death.reason,
       queue: death.queue,
-      time: death.time ? new Date(death.time) : undefined,
+      time: death.time ? new Date((death.time as any).value || (death.time as any)) : undefined,
       exchange: death.exchange,
       routingKeys: death['routing-keys'],
       count: death.count,

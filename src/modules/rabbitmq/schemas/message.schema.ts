@@ -9,6 +9,7 @@
 
 import { IsString, IsUUID, IsUrl, IsEnum, IsISO8601, IsObject, IsOptional, ValidateNested, IsIn, validate } from 'class-validator';
 import { Type } from 'class-transformer';
+import { VisualizationTypeEnum } from '../../../common/enums/visualization-type.enum';
 
 /**
  * Schema version for message format
@@ -69,6 +70,7 @@ export interface InferenceJobMessage extends BaseMessage {
   createdAt: string;
   createdBy: string;
   metadata: JobMetadata;
+  visualizationType: VisualizationTypeEnum;
   sourceMode: SourceMode;
   scanUrl?: string;
   localPath?: string;
@@ -88,6 +90,7 @@ export interface ScanIngestionMessage extends BaseMessage {
   fileCount: number;
   priority: MessagePriority;
   metadata?: Record<string, any>;
+  visualizationType: VisualizationTypeEnum;
 }
 
 /**
@@ -264,6 +267,18 @@ export class MessageSchemaParser {
       });
     }
 
+    if (
+      !data.visualizationType ||
+      ![VisualizationTypeEnum.BOUNDING_BOX, VisualizationTypeEnum.HEATMAP].includes(data.visualizationType)
+    ) {
+      errors.push({
+        field: 'visualizationType',
+        value: data.visualizationType,
+        constraint: 'isIn',
+        message: `visualizationType must be one of: ${VisualizationTypeEnum.BOUNDING_BOX}, ${VisualizationTypeEnum.HEATMAP}`,
+      });
+    }
+
     // Validate conditional fields based on sourceMode
     if (data.sourceMode === SourceMode.CLOUD) {
       if (!data.scanUrl || typeof data.scanUrl !== 'string') {
@@ -370,6 +385,18 @@ export class MessageSchemaParser {
         value: data.priority,
         constraint: 'isEnum',
         message: `priority must be one of: ${Object.values(MessagePriority).join(', ')}`,
+      });
+    }
+
+    if (
+      !data.visualizationType ||
+      ![VisualizationTypeEnum.BOUNDING_BOX, VisualizationTypeEnum.HEATMAP].includes(data.visualizationType)
+    ) {
+      errors.push({
+        field: 'visualizationType',
+        value: data.visualizationType,
+        constraint: 'isIn',
+        message: `visualizationType must be one of: ${VisualizationTypeEnum.BOUNDING_BOX}, ${VisualizationTypeEnum.HEATMAP}`,
       });
     }
 
@@ -486,6 +513,7 @@ export function createInferenceJobMessage(params: {
   priority: MessagePriority;
   createdBy: string;
   metadata?: JobMetadata;
+  visualizationType: VisualizationTypeEnum;
   sourceMode: SourceMode;
   scanUrl?: string;
   localPath?: string;
@@ -502,6 +530,7 @@ export function createInferenceJobMessage(params: {
     createdAt: new Date().toISOString(),
     createdBy: params.createdBy,
     metadata: params.metadata || {},
+    visualizationType: params.visualizationType,
     sourceMode: params.sourceMode,
     scanUrl: params.scanUrl,
     localPath: params.localPath,
@@ -519,6 +548,7 @@ export function createScanIngestionMessage(params: {
   fileCount: number;
   priority?: MessagePriority;
   metadata?: Record<string, any>;
+  visualizationType: VisualizationTypeEnum;
 }): ScanIngestionMessage {
   return {
     schemaVersion: MESSAGE_SCHEMA_VERSION,
@@ -529,5 +559,6 @@ export function createScanIngestionMessage(params: {
     fileCount: params.fileCount,
     priority: params.priority || MessagePriority.NORMAL,
     metadata: params.metadata,
+    visualizationType: params.visualizationType,
   };
 }

@@ -12,6 +12,8 @@ import {
 } from '../rabbitmq/schemas/message.schema';
 import { RabbitMQConfigFactory } from '../rabbitmq/rabbitmq.config';
 import { StructuredLoggerService } from '../../common/logging';
+import { AdminService } from '../admin/admin.service';
+import { VisualizationTypeEnum } from '../../common/enums/visualization-type.enum';
 
 export interface InferenceJobData {
   jobId: string;
@@ -21,6 +23,7 @@ export interface InferenceJobData {
   scanUrl: string;
   callbackUrl: string;
   priority: 'urgent' | 'normal' | 'low';
+  visualizationType: VisualizationTypeEnum;
   metadata: {
     patientIdMasked: string;
     studyDate: string;
@@ -40,6 +43,7 @@ export class InferenceQueueService implements OnApplicationShutdown {
     @InjectQueue('inference') private inferenceQueue: Queue,
     @Optional() @Inject(RabbitMQPublisherService) private rabbitMQPublisher: RabbitMQPublisherService,
     @Optional() @Inject(S3Adapter) private s3Adapter: S3Adapter,
+    private adminService: AdminService,
     structuredLoggerService: StructuredLoggerService,
   ) {
     this.structuredLogger = structuredLoggerService.setComponent('InferenceQueueService');
@@ -57,6 +61,7 @@ export class InferenceQueueService implements OnApplicationShutdown {
   }): Promise<{ jobId: string; status: string }> {
     const jobId = uuidv4();
     const priority = data.priority || 'normal';
+    const { visualization_type: visualizationType } = await this.adminService.getVisualizationType();
     
     // Check if RabbitMQ is enabled via feature flag (REQ-18.3, REQ-18.4, REQ-18.5)
     const useRabbitMQ = RabbitMQConfigFactory.isEnabled();
@@ -76,6 +81,7 @@ export class InferenceQueueService implements OnApplicationShutdown {
         scan_id: data.scanId,
         case_id: data.caseId,
         priority,
+        visualization_type: visualizationType,
       },
     );
 
@@ -103,6 +109,7 @@ export class InferenceQueueService implements OnApplicationShutdown {
       // Add retryCount and maxRetries to metadata (REQ-8.1, REQ-8.2)
       const jobMetadata: JobMetadata = {
         ...data.metadata,
+        visualizationType,
         retryCount: 0,
         maxRetries: 3,
       };
@@ -117,6 +124,7 @@ export class InferenceQueueService implements OnApplicationShutdown {
         priority: messagePriority,
         createdBy: data.userId,
         metadata: jobMetadata,
+        visualizationType,
         sourceMode: SourceMode.CLOUD,
         scanUrl,
       });
@@ -153,7 +161,11 @@ export class InferenceQueueService implements OnApplicationShutdown {
         scanUrl: data.scanUrl,
         callbackUrl: `${process.env.APP_BASE_URL}/api/v1/inference/callback`,
         priority,
-        metadata: data.metadata,
+        visualizationType,
+        metadata: {
+          ...data.metadata,
+          visualizationType,
+        },
         createdAt: new Date().toISOString(),
         createdBy: data.userId,
       };
