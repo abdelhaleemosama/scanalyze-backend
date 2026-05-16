@@ -1,10 +1,11 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Like, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { Collaboration } from './entities/collaboration.entity';
 import { CreateCollaborationDto } from './dto/create-collaboration.dto';
 import { UpdateCollaborationDto } from './dto/update-collaboration.dto';
+import { CollaboratorCommentDto } from './dto/collaborator-comment.dto';
 import { CollaborationLinkHelper } from '../../common/utils/collaboration-link.helper';
 
 @Injectable()
@@ -15,19 +16,26 @@ export class CollaborationService {
     private configService: ConfigService,
   ) {}
 
+  /**
+   * Doctor creates a collaboration invite.
+   * Generates a signed URL token with 8-hour TTL.
+   */
   async create(dto: CreateCollaborationDto, doctorId: string) {
     const token = CollaborationLinkHelper.generateSecureToken();
-    const baseUrl = this.configService.get<string>('app.baseUrl');
-    const collaborationLink = CollaborationLinkHelper.generateCollaborationLink(baseUrl!, token);
-    
-    const expiryDate = dto.expiry_timestamp 
-      ? new Date(dto.expiry_timestamp)
-      : CollaborationLinkHelper.calculateExpiryDate(7);
+    const baseUrl =
+      this.configService.get<string>('FRONTEND_BASE_URL') ||
+      this.configService.get<string>('APP_BASE_URL') ||
+      'http://localhost:3001';
+    // The link points to the frontend collaborate route — it embeds the token
+    const collaborationLink = `${baseUrl}/collaborate/${token}`;
+
+    // Always default to 8 hours TTL regardless of any provided timestamp
+    const expiryDate = CollaborationLinkHelper.calculateExpiryDate(8);
 
     const collaboration = this.collaborationRepository.create({
       case_id: dto.case_id,
       doctor_inviter_id: doctorId,
-      collaborator_name: dto.collaborator_name,
+      collaborator_name: 'External collaborator',
       collaboration_link: collaborationLink,
       expiry_timestamp: expiryDate,
       opinion: null,
@@ -35,6 +43,92 @@ export class CollaborationService {
     });
 
     return this.collaborationRepository.save(collaboration);
+  }
+
+  /**
+   * Public endpoint — validate token and return read-only case data.
+   * No authentication required. Throws 403 if expired.
+   */
+  async getCollaborationByToken(token: string) {
+    if (!CollaborationLinkHelper.validateToken(token)) {
+      throw new BadRequestException('Invalid collaboration token format');
+    }
+
+    const collaboration = await this.collaborationRepository.findOne({
+      where: { collaboration_link: Like(`%/${token}`) },
+      relations: ['doctorInviter', 'case', 'case.patient', 'case.caseStatus'],
+    });
+
+    if (!collaboration) {
+      throw new NotFoundException('Collaboration link not found');
+    }
+
+    if (CollaborationLinkHelper.isLinkExpired(collaboration.expiry_timestamp)) {
+      throw new ForbiddenException('This collaboration link has expired (8-hour TTL)');
+    }
+
+    const scans = await this.collaborationRepository.manager
+      .createQueryBuilder()
+      .select('scan')
+      .from('scan', 'scan')
+      .where('scan.case_id = :caseId', { caseId: collaboration.case_id })
+      .orderBy('scan.ingestion_date', 'DESC')
+      .getMany();
+
+    return {
+      collaboration_id: collaboration.collaboration_id,
+      collaborator_name: collaboration.collaborator_name,
+      message: collaboration.message,
+      expiry_timestamp: collaboration.expiry_timestamp,
+      invited_by: collaboration.doctorInviter?.username ?? 'Unknown',
+      case: {
+        created_at: collaboration.case?.created_at,
+        scans,
+      },
+      // Existing collaborator opinion/comments stored on this record
+      opinion: collaboration.opinion,
+    };
+  }
+
+  /**
+   * Public endpoint — collaborator submits a comment/opinion identified by name.
+   * Validates token and TTL before saving.
+   */
+  async submitComment(token: string, dto: CollaboratorCommentDto) {
+    if (!CollaborationLinkHelper.validateToken(token)) {
+      throw new BadRequestException('Invalid collaboration token format');
+    }
+
+    const collaboration = await this.collaborationRepository.findOne({
+      where: { collaboration_link: Like(`%/${token}`) },
+    });
+
+    if (!collaboration) {
+      throw new NotFoundException('Collaboration link not found');
+    }
+
+    if (CollaborationLinkHelper.isLinkExpired(collaboration.expiry_timestamp)) {
+      throw new ForbiddenException('This collaboration link has expired (8-hour TTL)');
+    }
+
+    // Append comment to the opinion field as JSON array string
+    let existing: Array<{ author: string; text: string; time: string }> = [];
+    try {
+      existing = collaboration.opinion ? JSON.parse(collaboration.opinion) : [];
+    } catch {
+      existing = [];
+    }
+
+    existing.push({
+      author: dto.collaborator_name,
+      text: dto.comment,
+      time: new Date().toISOString(),
+    });
+
+    collaboration.opinion = JSON.stringify(existing);
+    await this.collaborationRepository.save(collaboration);
+
+    return { message: 'Comment submitted successfully' };
   }
 
   async findByCase(caseId: string) {

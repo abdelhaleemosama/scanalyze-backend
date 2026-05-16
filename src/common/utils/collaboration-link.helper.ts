@@ -16,9 +16,9 @@ export class CollaborationLinkHelper {
     return new Date() > expiryTimestamp;
   }
 
-  static calculateExpiryDate(daysFromNow: number = 7): Date {
+  static calculateExpiryDate(hoursFromNow: number = 8): Date {
     const expiry = new Date();
-    expiry.setDate(expiry.getDate() + daysFromNow);
+    expiry.setHours(expiry.getHours() + hoursFromNow);
     return expiry;
   }
 
