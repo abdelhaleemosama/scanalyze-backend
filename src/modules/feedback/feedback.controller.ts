@@ -51,7 +51,7 @@ export class FeedbackController {
   }
 
   @Get()
-  @Roles(RoleEnum.ADMIN)
+  @Roles(RoleEnum.ADMIN, RoleEnum.AI_ENGINEER)
   @ApiOperation({ summary: 'Get all feedback (paginated)' })
   @ApiResponse({ status: 200, description: 'Feedback retrieved successfully' })
   async findAll(@Query() pagination: PaginationDto) {

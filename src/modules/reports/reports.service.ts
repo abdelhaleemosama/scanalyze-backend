@@ -16,7 +16,7 @@ export class ReportsService {
     const report = this.reportRepository.create({
       case_id: dto.case_id,
       content: dto.content,
-      is_final: false,
+      is_final: dto.is_final || false,
     });
 
     return this.reportRepository.save(report);
@@ -48,6 +48,9 @@ export class ReportsService {
     if (dto.content) {
       report.content = dto.content;
     }
+    if (typeof dto.is_final === 'boolean') {
+      report.is_final = dto.is_final;
+    }
 
     return this.reportRepository.save(report);
   }
@@ -55,7 +58,7 @@ export class ReportsService {
   async finalize(id: string) {
     const report = await this.findOne(id);
     report.is_final = true;
-    await this.reportRepository.save(report);
-    return { message: 'Report finalized successfully' };
+    const savedReport = await this.reportRepository.save(report);
+    return { message: 'Report finalized successfully', report: savedReport };
   }
 }

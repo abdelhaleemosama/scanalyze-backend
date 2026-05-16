@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ForbiddenException,
   ConflictException,
+  BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, QueryFailedError } from 'typeorm';
@@ -205,21 +206,43 @@ export class CasesService {
     }
 
     caseRecord.assigned_doctor_id = doctorId;
-    return this.caseRepository.save(caseRecord);
+    const assignedStatus = await this.statusRepository.findOne({
+      where: { status_name: CASE_STATUS_NAMES.ASSIGNED },
+    });
+
+    if (assignedStatus) {
+      caseRecord.case_status_id = assignedStatus.status_id;
+    }
+
+    await this.caseRepository.save(caseRecord);
+
+    return this.caseRepository.findOne({
+      where: { case_id: caseId },
+      relations: ['patient', 'assignedDoctor', 'specialty', 'caseStatus'],
+    });
   }
 
-  async updateStatus(caseId: string, statusId: string, user: CurrentUserPayload) {
+  async updateStatus(
+    caseId: string,
+    statusId: string | undefined,
+    user: CurrentUserPayload,
+    statusName?: string,
+  ) {
     const caseRecord = await this.findOne(caseId, user);
 
+    if (!statusId && !statusName) {
+      throw new BadRequestException('status_id or status_name is required');
+    }
+
     const status = await this.statusRepository.findOne({
-      where: { status_id: statusId },
+      where: statusId ? { status_id: statusId } : { status_name: statusName },
     });
 
     if (!status) {
       throw new NotFoundException('Status not found');
     }
 
-    caseRecord.case_status_id = statusId;
+    caseRecord.case_status_id = status.status_id;
 
     const normalizedStatusName = status.status_name.trim().toLowerCase();
     const finalizedStatusNames = [
@@ -235,10 +258,10 @@ export class CasesService {
 
     await this.caseStatusHistoryRepository.save({
       case_id: caseId,
-      status_id: statusId,
+      status_id: status.status_id,
     });
 
-    return caseRecord;
+    return this.findOne(caseId, user);
   }
 
   async getStatusHistory(caseId: string) {

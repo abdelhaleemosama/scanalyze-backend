@@ -103,10 +103,10 @@ export class CasesController {
   @ApiResponse({ status: 200, description: 'Status updated successfully' })
   async updateStatus(
     @Param('id') id: string,
-    @Body() body: { status_id: string },
+    @Body() body: { status_id?: string; status_name?: string },
     @CurrentUser() user: CurrentUserPayload,
   ) {
-    return this.casesService.updateStatus(id, body.status_id, user);
+    return this.casesService.updateStatus(id, body.status_id, user, body.status_name);
   }
 
   @Get(':id/status-history')

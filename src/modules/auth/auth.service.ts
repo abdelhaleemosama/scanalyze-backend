@@ -106,6 +106,30 @@ export class AuthService {
     return { message: 'Logged out successfully' };
   }
 
+  async getCurrentUserProfile(userId: string) {
+    const user = await this.userRepository.findOne({
+      where: { user_id: userId },
+      relations: ['role', 'specialties'],
+    });
+
+    if (!user || !user.is_active) {
+      throw new UnauthorizedException('User not found or inactive');
+    }
+
+    return {
+      user_id: user.user_id,
+      role_id: user.role_id,
+      username: user.username,
+      email: user.email,
+      is_active: user.is_active,
+      created_at: user.created_at,
+      updated_at: user.updated_at,
+      deleted_at: user.deleted_at,
+      role: user.role,
+      specialties: user.specialties || [],
+    };
+  }
+
   async refreshToken(dto: RefreshTokenDto) {
     try {
       console.log('Received refresh token:', dto.refreshToken);

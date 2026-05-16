@@ -1,4 +1,4 @@
-import { Controller, Post, Body, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Post, Body, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
@@ -55,6 +55,16 @@ export class AuthController {
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   async logout(@CurrentUser() user: CurrentUserPayload) {
     return this.authService.logout(user.sub, user.jti);
+  }
+
+  @Get('me')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get the current authenticated user profile' })
+  @ApiResponse({ status: 200, description: 'Current user profile retrieved successfully' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  async me(@CurrentUser() user: CurrentUserPayload) {
+    return this.authService.getCurrentUserProfile(user.sub);
   }
 
   @Post('change-password')
