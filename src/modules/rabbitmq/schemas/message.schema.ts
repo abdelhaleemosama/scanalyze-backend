@@ -30,7 +30,49 @@ export enum MessagePriority {
  */
 export enum SourceMode {
   CLOUD = 'cloud',
+  PREPROCESSED = 'preprocessed',
   LOCAL_PREPROCESSED = 'local-preprocessed',
+}
+
+export enum ScanInputType {
+  OBJECT_URL = 'object_url',
+  S3_PREFIX = 's3_prefix',
+  PREPROCESSED = 'preprocessed',
+}
+
+export interface ScanInput {
+  type: ScanInputType;
+  scanUrl?: string;
+  s3Bucket?: string;
+  s3Prefix?: string;
+  preprocessedPath?: string;
+}
+
+export enum ScanFileSourceType {
+  S3 = 's3',
+  PREPROCESSED = 'preprocessed',
+}
+
+export interface ScanFileSource {
+  type: ScanFileSourceType;
+  uri: string;
+  bucket?: string;
+  authRef?: string;
+  credentialsRef?: string;
+}
+
+export interface ScanPreprocessingOptions {
+  required: boolean;
+  alreadyPreprocessed: boolean;
+  artifactLocation?: string;
+  preprocessingVersion?: string;
+}
+
+export interface ScanIngestionPatient {
+  clinicId: string;
+  name: string;
+  dateOfBirth: string;
+  gender: string;
 }
 
 /**
@@ -72,8 +114,11 @@ export interface InferenceJobMessage extends BaseMessage {
   metadata: JobMetadata;
   visualizationType: VisualizationTypeEnum;
   sourceMode: SourceMode;
+  scanInput: ScanInput;
   scanUrl?: string;
   localPath?: string;
+  preprocessingBypassed: boolean;
+  preprocessingVersion?: string;
 }
 
 /**
@@ -83,12 +128,16 @@ export interface InferenceJobMessage extends BaseMessage {
  */
 export interface ScanIngestionMessage extends BaseMessage {
   schemaVersion: '1.0';
-  scanId: string;
+  scanId?: string;
+  caseId?: string;
+  patient: ScanIngestionPatient;
   uploadedBy: string;
   uploadedAt: string;
   fileSize: number;
   fileCount: number;
   priority: MessagePriority;
+  fileSource: ScanFileSource;
+  preprocessing: ScanPreprocessingOptions;
   metadata?: Record<string, any>;
   visualizationType: VisualizationTypeEnum;
 }
@@ -280,13 +329,54 @@ export class MessageSchemaParser {
     }
 
     // Validate conditional fields based on sourceMode
-    if (data.sourceMode === SourceMode.CLOUD) {
-      if (!data.scanUrl || typeof data.scanUrl !== 'string') {
+    if (!data.scanInput || typeof data.scanInput !== 'object' || Array.isArray(data.scanInput)) {
+      errors.push({
+        field: 'scanInput',
+        value: data.scanInput,
+        constraint: 'isObject',
+        message: 'scanInput must be an object',
+      });
+    } else if (!Object.values(ScanInputType).includes(data.scanInput.type)) {
+      errors.push({
+        field: 'scanInput.type',
+        value: data.scanInput.type,
+        constraint: 'isEnum',
+        message: `scanInput.type must be one of: ${Object.values(ScanInputType).join(', ')}`,
+      });
+    } else if (data.scanInput.type === ScanInputType.OBJECT_URL) {
+      if (!data.scanInput.scanUrl || typeof data.scanInput.scanUrl !== 'string') {
         errors.push({
-          field: 'scanUrl',
-          value: data.scanUrl,
+          field: 'scanInput.scanUrl',
+          value: data.scanInput.scanUrl,
           constraint: 'required',
-          message: 'scanUrl is required when sourceMode is "cloud"',
+          message: 'scanInput.scanUrl is required when scanInput.type is "object_url"',
+        });
+      }
+    } else if (data.scanInput.type === ScanInputType.S3_PREFIX) {
+      if (!data.scanInput.s3Bucket || typeof data.scanInput.s3Bucket !== 'string') {
+        errors.push({
+          field: 'scanInput.s3Bucket',
+          value: data.scanInput.s3Bucket,
+          constraint: 'required',
+          message: 'scanInput.s3Bucket is required when scanInput.type is "s3_prefix"',
+        });
+      }
+
+      if (!data.scanInput.s3Prefix || typeof data.scanInput.s3Prefix !== 'string') {
+        errors.push({
+          field: 'scanInput.s3Prefix',
+          value: data.scanInput.s3Prefix,
+          constraint: 'required',
+          message: 'scanInput.s3Prefix is required when scanInput.type is "s3_prefix"',
+        });
+      }
+    } else if (data.scanInput.type === ScanInputType.PREPROCESSED) {
+      if (!data.scanInput.preprocessedPath || typeof data.scanInput.preprocessedPath !== 'string') {
+        errors.push({
+          field: 'scanInput.preprocessedPath',
+          value: data.scanInput.preprocessedPath,
+          constraint: 'required',
+          message: 'scanInput.preprocessedPath is required when scanInput.type is "preprocessed"',
         });
       }
     }
@@ -327,7 +417,10 @@ export class MessageSchemaParser {
     }
 
     // Validate required string fields
-    const requiredStringFields = ['scanId', 'uploadedBy', 'uploadedAt'];
+    const requiredStringFields = [
+      'uploadedBy',
+      'uploadedAt',
+    ];
     for (const field of requiredStringFields) {
       if (!data[field] || typeof data[field] !== 'string') {
         errors.push({
@@ -337,16 +430,6 @@ export class MessageSchemaParser {
           message: `${field} must be a non-empty string`,
         });
       }
-    }
-
-    // Validate scanId is UUID
-    if (data.scanId && !this.isValidUUID(data.scanId)) {
-      errors.push({
-        field: 'scanId',
-        value: data.scanId,
-        constraint: 'isUUID',
-        message: 'scanId must be a valid UUID',
-      });
     }
 
     // Validate uploadedAt is ISO-8601 format
@@ -386,6 +469,80 @@ export class MessageSchemaParser {
         constraint: 'isEnum',
         message: `priority must be one of: ${Object.values(MessagePriority).join(', ')}`,
       });
+    }
+
+    if (!data.fileSource || typeof data.fileSource !== 'object' || Array.isArray(data.fileSource)) {
+      errors.push({
+        field: 'fileSource',
+        value: data.fileSource,
+        constraint: 'isObject',
+        message: 'fileSource must be an object',
+      });
+    } else {
+      if (![ScanFileSourceType.S3, ScanFileSourceType.PREPROCESSED].includes(data.fileSource.type)) {
+        errors.push({
+          field: 'fileSource.type',
+          value: data.fileSource.type,
+          constraint: 'isEnum',
+          message: `fileSource.type must be one of: ${ScanFileSourceType.S3}, ${ScanFileSourceType.PREPROCESSED}`,
+        });
+      }
+
+      if (!data.fileSource.uri || typeof data.fileSource.uri !== 'string') {
+        errors.push({
+          field: 'fileSource.uri',
+          value: data.fileSource.uri,
+          constraint: 'isString',
+          message: 'fileSource.uri must be a non-empty string',
+        });
+      }
+    }
+
+    if (!data.patient || typeof data.patient !== 'object' || Array.isArray(data.patient)) {
+      errors.push({
+        field: 'patient',
+        value: data.patient,
+        constraint: 'isObject',
+        message: 'patient must be an object',
+      });
+    } else {
+      for (const field of ['clinicId', 'name', 'dateOfBirth', 'gender']) {
+        if (!data.patient[field] || typeof data.patient[field] !== 'string') {
+          errors.push({
+            field: `patient.${field}`,
+            value: data.patient[field],
+            constraint: 'isString',
+            message: `patient.${field} must be a non-empty string`,
+          });
+        }
+      }
+    }
+
+    if (!data.preprocessing || typeof data.preprocessing !== 'object' || Array.isArray(data.preprocessing)) {
+      errors.push({
+        field: 'preprocessing',
+        value: data.preprocessing,
+        constraint: 'isObject',
+        message: 'preprocessing must be an object',
+      });
+    } else {
+      if (typeof data.preprocessing.required !== 'boolean') {
+        errors.push({
+          field: 'preprocessing.required',
+          value: data.preprocessing.required,
+          constraint: 'isBoolean',
+          message: 'preprocessing.required must be a boolean',
+        });
+      }
+
+      if (typeof data.preprocessing.alreadyPreprocessed !== 'boolean') {
+        errors.push({
+          field: 'preprocessing.alreadyPreprocessed',
+          value: data.preprocessing.alreadyPreprocessed,
+          constraint: 'isBoolean',
+          message: 'preprocessing.alreadyPreprocessed must be a boolean',
+        });
+      }
     }
 
     if (
@@ -515,8 +672,11 @@ export function createInferenceJobMessage(params: {
   metadata?: JobMetadata;
   visualizationType: VisualizationTypeEnum;
   sourceMode: SourceMode;
+  scanInput: ScanInput;
   scanUrl?: string;
   localPath?: string;
+  preprocessingBypassed?: boolean;
+  preprocessingVersion?: string;
   correlationId?: string;
 }): InferenceJobMessage {
   return {
@@ -532,8 +692,11 @@ export function createInferenceJobMessage(params: {
     metadata: params.metadata || {},
     visualizationType: params.visualizationType,
     sourceMode: params.sourceMode,
+    scanInput: params.scanInput,
     scanUrl: params.scanUrl,
     localPath: params.localPath,
+    preprocessingBypassed: params.preprocessingBypassed || false,
+    preprocessingVersion: params.preprocessingVersion,
     correlationId: params.correlationId,
   };
 }
@@ -543,21 +706,29 @@ export function createInferenceJobMessage(params: {
  */
 export function createScanIngestionMessage(params: {
   scanId: string;
+  caseId?: string;
+  patient: ScanIngestionPatient;
   uploadedBy: string;
   fileSize: number;
   fileCount: number;
   priority?: MessagePriority;
+  fileSource: ScanFileSource;
+  preprocessing: ScanPreprocessingOptions;
   metadata?: Record<string, any>;
   visualizationType: VisualizationTypeEnum;
 }): ScanIngestionMessage {
   return {
     schemaVersion: MESSAGE_SCHEMA_VERSION,
     scanId: params.scanId,
+    caseId: params.caseId,
+    patient: params.patient,
     uploadedBy: params.uploadedBy,
     uploadedAt: new Date().toISOString(),
     fileSize: params.fileSize,
     fileCount: params.fileCount,
     priority: params.priority || MessagePriority.NORMAL,
+    fileSource: params.fileSource,
+    preprocessing: params.preprocessing,
     metadata: params.metadata,
     visualizationType: params.visualizationType,
   };

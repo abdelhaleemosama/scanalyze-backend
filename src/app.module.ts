@@ -1,10 +1,6 @@
 import { Module, MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { BullModule } from '@nestjs/bull';
-import { ExpressAdapter } from '@bull-board/express';
-import { BullBoardModule } from '@bull-board/nestjs';
-import { BullAdapter } from '@bull-board/api/bullAdapter';
 
 // Core Modules
 import { AuthModule } from './modules/auth/auth.module';
@@ -56,26 +52,6 @@ import { LoggingModule } from './common/logging';
       useFactory: (configService: ConfigService) =>
         configService.get('database'),
       inject: [ConfigService],
-    }),
-
-    // Bull Queue Configuration
-    BullModule.forRootAsync({
-      imports: [ConfigModule],
-      useFactory: (configService: ConfigService) => ({
-        redis: {
-          host: configService.get('REDIS_HOST', 'localhost'),
-          port: configService.get('REDIS_PORT', 6379),
-          password: configService.get('REDIS_PASSWORD'),
-          keyPrefix: 'queue:',
-        },
-      }),
-      inject: [ConfigService],
-    }),
-
-    // Bull Board for Queue Monitoring
-    BullBoardModule.forRoot({
-      route: '/admin/queues',
-      adapter: ExpressAdapter,
     }),
 
     // Core Modules

@@ -1,18 +1,16 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bull';
-import { Queue } from 'bull';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import * as os from 'os';
+import Redis from 'ioredis';
 
 @Injectable()
 export class MonitoringService {
   private readonly logger = new Logger(MonitoringService.name);
 
   constructor(
-    @InjectQueue('inference') private inferenceQueue: Queue,
-    @InjectQueue('scan-ingestion') private scanQueue: Queue,
     @InjectDataSource() private dataSource: DataSource,
+    @Inject('REDIS_CLIENT') private redisClient: Redis,
   ) {}
 
   async getSystemHealth() {
@@ -60,12 +58,10 @@ export class MonitoringService {
 
   async getRedisHealth() {
     try {
-      const client = this.inferenceQueue.client;
       const start = Date.now();
-      await client.ping();
+      await this.redisClient.ping();
       const responseTime = Date.now() - start;
-
-      const info = await client.info('memory');
+      const info = await this.redisClient.info('memory');
       const memoryMatch = info.match(/used_memory_human:(.+)/);
       const memory = memoryMatch ? memoryMatch[1].trim() : 'unknown';
 
@@ -73,6 +69,7 @@ export class MonitoringService {
         healthy: true,
         responseTime,
         memory,
+        note: 'Queue state is RabbitMQ-backed; Redis is used for app job snapshots only.',
       };
     } catch (error) {
       this.logger.error('Redis health check failed', error);
@@ -109,25 +106,17 @@ export class MonitoringService {
   }
 
   async getQueueMetrics(queueName: string) {
-    const queue = queueName === 'inference' ? this.inferenceQueue : this.scanQueue;
-
-    const [waiting, active, completed, failed, delayed, paused] = await Promise.all([
-      queue.getWaitingCount(),
-      queue.getActiveCount(),
-      queue.getCompletedCount(),
-      queue.getFailedCount(),
-      queue.getDelayedCount(),
-      queue.isPaused(),
-    ]);
-
     return {
-      waiting,
-      active,
-      completed,
-      failed,
-      delayed,
-      paused,
-      total: waiting + active + completed + failed + delayed,
+      queue: queueName,
+      implementation: 'RabbitMQ',
+      waiting: 0,
+      active: 0,
+      completed: 0,
+      failed: 0,
+      delayed: 0,
+      paused: false,
+      total: 0,
+      note: 'RabbitMQ queue depth is exposed through RabbitMQ management/Prometheus metrics.',
     };
   }
 
@@ -223,55 +212,19 @@ export class MonitoringService {
   }
 
   private async getQueueStatistics() {
-    const [inferenceJobs, scanJobs] = await Promise.all([
-      this.getRecentJobs('inference', 100),
-      this.getRecentJobs('scan-ingestion', 100),
-    ]);
-
     return {
-      inference: this.calculateJobStats(inferenceJobs),
-      scanIngestion: this.calculateJobStats(scanJobs),
+      inference: this.emptyRabbitQueueStats(),
+      scanIngestion: this.emptyRabbitQueueStats(),
     };
   }
 
-  private async getRecentJobs(queueName: string, limit: number) {
-    const queue = queueName === 'inference' ? this.inferenceQueue : this.scanQueue;
-    
-    const [completed, failed] = await Promise.all([
-      queue.getCompleted(0, limit - 1),
-      queue.getFailed(0, limit - 1),
-    ]);
-
-    return [...completed, ...failed];
-  }
-
-  private calculateJobStats(jobs: any[]) {
-    if (jobs.length === 0) {
-      return {
-        totalJobs: 0,
-        avgProcessingTime: 0,
-        successRate: 0,
-        failureRate: 0,
-      };
-    }
-
-    const completed = jobs.filter((j) => j.finishedOn && !j.failedReason);
-    const failed = jobs.filter((j) => j.failedReason);
-
-    const processingTimes = completed
-      .filter((j) => j.processedOn && j.finishedOn)
-      .map((j) => j.finishedOn - j.processedOn);
-
-    const avgProcessingTime =
-      processingTimes.length > 0
-        ? processingTimes.reduce((a, b) => a + b, 0) / processingTimes.length
-        : 0;
-
+  private emptyRabbitQueueStats() {
     return {
-      totalJobs: jobs.length,
-      avgProcessingTime: Math.round(avgProcessingTime),
-      successRate: ((completed.length / jobs.length) * 100).toFixed(2),
-      failureRate: ((failed.length / jobs.length) * 100).toFixed(2),
+      totalJobs: 0,
+      avgProcessingTime: 0,
+      successRate: 0,
+      failureRate: 0,
+      implementation: 'RabbitMQ',
     };
   }
 

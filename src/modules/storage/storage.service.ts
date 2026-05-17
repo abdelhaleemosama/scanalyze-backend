@@ -21,6 +21,18 @@ export class StorageService {
     return this.s3Adapter.deleteObject(key);
   }
 
+  async uploadBuffer(
+    key: string,
+    body: Buffer,
+    contentType = 'application/octet-stream',
+  ): Promise<void> {
+    return this.s3Adapter.uploadBuffer(key, body, contentType);
+  }
+
+  async downloadBuffer(key: string): Promise<Buffer> {
+    return this.s3Adapter.downloadBuffer(key);
+  }
+
   async getObjectMetadata(key: string): Promise<S3ObjectMetadata> {
     return this.s3Adapter.getObjectMetadata(key);
   }

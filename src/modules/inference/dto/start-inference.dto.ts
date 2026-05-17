@@ -1,4 +1,4 @@
-import { IsUUID, IsNotEmpty, IsOptional, IsString, IsIn } from 'class-validator';
+import { IsUUID, IsNotEmpty, IsOptional, IsString, IsIn, IsBoolean } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class StartInferenceDto {
@@ -22,4 +22,19 @@ export class StartInferenceDto {
   @IsUUID()
   @IsOptional()
   user_id?: string;
+
+  @ApiPropertyOptional({ description: 'Testing/manual path: AI worker should skip preprocessing' })
+  @IsBoolean()
+  @IsOptional()
+  preprocessing_bypassed?: boolean;
+
+  @ApiPropertyOptional({ description: 'Testing/manual path: S3 path for already-preprocessed artifact/folder' })
+  @IsString()
+  @IsOptional()
+  preprocessed_path?: string;
+
+  @ApiPropertyOptional({ description: 'Optional preprocessing version/provenance for worker use' })
+  @IsString()
+  @IsOptional()
+  preprocessing_version?: string;
 }

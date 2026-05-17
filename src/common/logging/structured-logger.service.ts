@@ -332,13 +332,13 @@ export class StructuredLoggerService implements LoggerService {
    * 
    * @param operation - Queue operation (publish, consume, ack, nack, etc.)
    * @param queueName - Queue name
-   * @param implementationType - Implementation type (RabbitMQ or Bull)
+   * @param implementationType - Queue implementation type
    * @param context - Additional context
    */
   logQueueOperation(
     operation: string,
     queueName: string,
-    implementationType: 'RabbitMQ' | 'Bull',
+    implementationType: 'RabbitMQ',
     context?: Record<string, any>,
   ): void {
     const entry = this.buildLogEntry(LogLevel.INFO, `Queue operation: ${operation}`, {

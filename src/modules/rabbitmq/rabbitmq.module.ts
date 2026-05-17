@@ -11,18 +11,25 @@
  */
 
 import { Module, forwardRef } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { RabbitMQModule } from '@golevelup/nestjs-rabbitmq';
 import { RabbitMQConfigFactory, RABBITMQ_CONFIG } from './rabbitmq.config';
 import { RabbitMQPublisherService } from './services/rabbitmq-publisher.service';
 import { DLQAdminService } from './services/dlq-admin.service';
 import { PrometheusMetricsService } from './services/prometheus-metrics.service';
 import { CallbackRetryConsumer } from './consumers/callback-retry.consumer';
-import { ScanIngestionConsumer } from './consumers/scan-ingestion.consumer';
+import { ClinicScanIngestionConsumer } from './consumers/clinic-scan-ingestion.consumer';
 import { DLQAdminController } from './controllers/dlq-admin.controller';
 import { MetricsController } from './controllers/metrics.controller';
 import { InferenceModule } from '../inference/inference.module';
-import { ScanQueueModule } from '../scan-queue/scan-queue.module';
 import { LoggingModule } from '../../common/logging';
+import { StorageModule } from '../storage/storage.module';
+import { Patient } from '../patients/entities/patient.entity';
+import { Case } from '../cases/entities/case.entity';
+import { Status } from '../cases/entities/status.entity';
+import { CaseStatusHistory } from '../cases/entities/case-status-history.entity';
+import { Scan } from '../scans/entities/scan.entity';
+import { DicomProcessorService } from '../scan-queue/dicom-processor.service';
 
 @Module({
   imports: [
@@ -112,17 +119,23 @@ import { LoggingModule } from '../../common/logging';
         };
       },
     }),
+    TypeOrmModule.forFeature([Patient, Case, Status, CaseStatusHistory, Scan]),
     // Import InferenceModule to access InferenceService for callback processing
     // Using forwardRef to avoid circular dependency since InferenceModule may import RabbitmqModule
     forwardRef(() => InferenceModule),
-    // Import ScanQueueModule to access DicomProcessorService for scan ingestion consumer
-    // Using forwardRef to avoid circular dependency since ScanQueueModule imports RabbitmqModule
-    forwardRef(() => ScanQueueModule),
+    StorageModule,
     // Import LoggingModule for structured logging
     LoggingModule,
   ],
   controllers: [DLQAdminController, MetricsController],
-  providers: [RabbitMQPublisherService, DLQAdminService, PrometheusMetricsService, CallbackRetryConsumer, ScanIngestionConsumer],
+  providers: [
+    RabbitMQPublisherService,
+    DLQAdminService,
+    PrometheusMetricsService,
+    CallbackRetryConsumer,
+    ClinicScanIngestionConsumer,
+    DicomProcessorService,
+  ],
   exports: [RabbitMQModule, RabbitMQPublisherService, DLQAdminService, PrometheusMetricsService],
 })
 export class RabbitmqModule {}

@@ -345,11 +345,10 @@ export class RabbitMQConfigFactory {
   }
 
   /**
-   * Check if RabbitMQ is enabled via feature flag
-   * Requirement 18.3: Feature flag ENABLE_RABBITMQ
+   * RabbitMQ is the only queue implementation.
    */
   static isEnabled(): boolean {
-    return process.env.ENABLE_RABBITMQ === 'true';
+    return true;
   }
 }
 

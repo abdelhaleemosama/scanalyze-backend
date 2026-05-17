@@ -15,6 +15,7 @@ import { InferenceClientService } from './inference-client.service';
 import { AnonymizationService } from './anonymization.service';
 import { InferenceQueueService } from '../inference-queue/inference-queue.service';
 import { CASE_STATUS_NAMES } from '../cases/constants/case-status.constants';
+import { ScanInputType, SourceMode } from '../rabbitmq/schemas/message.schema';
 
 @Injectable()
 export class InferenceService {
@@ -88,8 +89,20 @@ export class InferenceService {
 
     const anonymizedMetadata = this.anonymizationService.maskMetadata(caseMetadata);
     
-    // Generate S3 pre-signed URL (15 min expiry for queue processing)
-    const signedUrl = await this.storageService.getSignedDownloadUrl(scan.file_path, 900);
+    const preprocessingBypassed = dto.preprocessing_bypassed || false;
+    const inferenceFilePath = preprocessingBypassed && dto.preprocessed_path
+      ? dto.preprocessed_path
+      : scan.file_path;
+    const sourceMode = preprocessingBypassed ? SourceMode.PREPROCESSED : SourceMode.CLOUD;
+    const scanInputType = preprocessingBypassed
+      ? ScanInputType.PREPROCESSED
+      : inferenceFilePath.endsWith('/')
+        ? ScanInputType.S3_PREFIX
+        : ScanInputType.OBJECT_URL;
+
+    const signedUrl = scanInputType === ScanInputType.OBJECT_URL
+      ? await this.storageService.getSignedDownloadUrl(inferenceFilePath, 900)
+      : undefined;
 
     // Create diagnosis record
     const diagnosis = this.aiDiagnosisRepository.create({
@@ -115,7 +128,19 @@ export class InferenceService {
         studyDate: scan.case.created_at.toISOString().split('T')[0],
         modality: 'CT',
         bodyPart: 'CHEST',
+        scanInputType,
       },
+      s3Key: scanInputType === ScanInputType.OBJECT_URL ? inferenceFilePath : undefined,
+      sourceMode,
+      scanInput: {
+        type: scanInputType,
+        scanUrl: signedUrl,
+        s3Bucket: process.env.S3_BUCKET || process.env.AWS_S3_BUCKET || 'scanalyze-scans',
+        s3Prefix: scanInputType === ScanInputType.S3_PREFIX ? inferenceFilePath : undefined,
+        preprocessedPath: scanInputType === ScanInputType.PREPROCESSED ? inferenceFilePath : undefined,
+      },
+      preprocessingBypassed,
+      preprocessingVersion: dto.preprocessing_version,
       userId: dto.user_id || 'system',
     });
 
