@@ -19,6 +19,8 @@ export interface InferenceJobData {
   scanId: string;
   caseId: string;
   modelVersionId: string;
+  modelVersion?: string;
+  modelArtifactPath?: string;
   scanUrl: string;
   callbackUrl: string;
   priority: 'urgent' | 'normal' | 'low';
@@ -52,6 +54,8 @@ export class InferenceQueueService {
     scanId: string;
     caseId: string;
     modelVersionId: string;
+    modelVersion?: string;
+    modelArtifactPath?: string;
     scanUrl?: string;
     priority?: 'urgent' | 'normal' | 'low';
     metadata: any;
@@ -111,6 +115,8 @@ export class InferenceQueueService {
       scanId: data.scanId,
       caseId: data.caseId,
       modelVersionId: data.modelVersionId,
+      modelVersion: data.modelVersion,
+      modelArtifactPath: data.modelArtifactPath,
       callbackUrl: `${process.env.APP_BASE_URL}/api/v1/inference/callback`,
       priority: messagePriority,
       createdBy: data.userId,

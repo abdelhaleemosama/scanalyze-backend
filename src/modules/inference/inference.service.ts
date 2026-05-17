@@ -121,6 +121,8 @@ export class InferenceService {
       scanId: scan.scan_id,
       caseId: scan.case_id,
       modelVersionId: modelVersion.model_version_id,
+      modelVersion: modelVersion.version_number,
+      modelArtifactPath: modelVersion.model_path,
       scanUrl: signedUrl,
       priority: dto.priority || 'normal',
       metadata: {

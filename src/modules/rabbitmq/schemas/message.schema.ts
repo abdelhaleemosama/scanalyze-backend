@@ -107,6 +107,8 @@ export interface InferenceJobMessage extends BaseMessage {
   scanId: string;
   caseId: string;
   modelVersionId: string;
+  modelVersion?: string;
+  modelArtifactPath?: string;
   callbackUrl: string;
   priority: MessagePriority;
   createdAt: string;
@@ -666,6 +668,8 @@ export function createInferenceJobMessage(params: {
   scanId: string;
   caseId: string;
   modelVersionId: string;
+  modelVersion?: string;
+  modelArtifactPath?: string;
   callbackUrl: string;
   priority: MessagePriority;
   createdBy: string;
@@ -685,6 +689,8 @@ export function createInferenceJobMessage(params: {
     scanId: params.scanId,
     caseId: params.caseId,
     modelVersionId: params.modelVersionId,
+    modelVersion: params.modelVersion,
+    modelArtifactPath: params.modelArtifactPath,
     callbackUrl: params.callbackUrl,
     priority: params.priority,
     createdAt: new Date().toISOString(),
