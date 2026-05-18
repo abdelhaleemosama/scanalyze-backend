@@ -12,12 +12,13 @@ import { ModelVersion } from './entities/model-version.entity';
 import { Scan } from '../scans/entities/scan.entity';
 import { Case } from '../cases/entities/case.entity';
 import { Status } from '../cases/entities/status.entity';
+import { CaseStatusHistory } from '../cases/entities/case-status-history.entity';
 import { StorageModule } from '../storage/storage.module';
 import { InferenceQueueModule } from '../inference-queue/inference-queue.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([AiDiagnosis, Visualization, ModelVersion, Scan, Case, Status]),
+    TypeOrmModule.forFeature([AiDiagnosis, Visualization, ModelVersion, Scan, Case, Status, CaseStatusHistory]),
     HttpModule,
     StorageModule,
     InferenceQueueModule,

@@ -29,7 +29,6 @@ import { Case } from '../cases/entities/case.entity';
 import { Status } from '../cases/entities/status.entity';
 import { CaseStatusHistory } from '../cases/entities/case-status-history.entity';
 import { Scan } from '../scans/entities/scan.entity';
-import { DicomProcessorService } from '../scan-queue/dicom-processor.service';
 
 @Module({
   imports: [
@@ -39,8 +38,8 @@ import { DicomProcessorService } from '../scan-queue/dicom-processor.service';
 
         return {
           ...baseConfig,
-          // Requirement 2.1: Declare topic exchange "scanalyze.inference" with durable=true
-          // Requirement 2.2: Declare topic exchange "scanalyze.scan-ingestion" with durable=true
+          //  Declare topic exchange "scanalyze.inference" with durable=true
+          //  Declare topic exchange "scanalyze.scan-ingestion" with durable=true
           exchanges: [
             {
               name: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
@@ -57,10 +56,10 @@ import { DicomProcessorService } from '../scan-queue/dicom-processor.service';
               },
             },
           ],
-          // Requirement 2.3-2.6: Declare queues with appropriate configurations
+          // Declare queues with appropriate configurations
           queues: [
-            // Requirement 2.3: Queue "inference.jobs" with durable=true, x-max-priority=10, x-message-ttl=3600000
-            // Requirement 2.9: Configure dead letter exchange and routing key
+            // Queue "inference.jobs" with durable=true, x-max-priority=10, x-message-ttl=3600000
+            // Configure dead letter exchange and routing key
             {
               name: RABBITMQ_CONFIG.INFERENCE_QUEUE,
               exchange: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
@@ -75,7 +74,7 @@ import { DicomProcessorService } from '../scan-queue/dicom-processor.service';
                 },
               },
             },
-            // Requirement 2.4: Queue "inference.jobs.dlq" with durable=true
+            // Queue "inference.jobs.dlq" with durable=true
             {
               name: RABBITMQ_CONFIG.INFERENCE_DLQ,
               exchange: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
@@ -84,7 +83,7 @@ import { DicomProcessorService } from '../scan-queue/dicom-processor.service';
                 durable: true,
               },
             },
-            // Requirement 2.5: Queue "scan-ingestion.jobs" with durable=true
+            // Queue "scan-ingestion.jobs" with durable=true
             {
               name: RABBITMQ_CONFIG.SCAN_INGESTION_QUEUE,
               exchange: RABBITMQ_CONFIG.SCAN_INGESTION_EXCHANGE,
@@ -98,7 +97,7 @@ import { DicomProcessorService } from '../scan-queue/dicom-processor.service';
                 },
               },
             },
-            // Requirement 2.6: Queue "scan-ingestion.jobs.dlq" with durable=true
+            // Queue "scan-ingestion.jobs.dlq" with durable=true
             {
               name: RABBITMQ_CONFIG.SCAN_INGESTION_DLQ,
               exchange: RABBITMQ_CONFIG.SCAN_INGESTION_EXCHANGE,
@@ -134,8 +133,7 @@ import { DicomProcessorService } from '../scan-queue/dicom-processor.service';
     PrometheusMetricsService,
     CallbackRetryConsumer,
     ClinicScanIngestionConsumer,
-    DicomProcessorService,
   ],
   exports: [RabbitMQModule, RabbitMQPublisherService, DLQAdminService, PrometheusMetricsService],
 })
-export class RabbitmqModule {}
+export class RabbitmqModule { }

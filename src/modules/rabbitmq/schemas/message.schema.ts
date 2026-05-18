@@ -46,6 +46,7 @@ export interface ScanInput {
   s3Bucket?: string;
   s3Prefix?: string;
   preprocessedPath?: string;
+  rawDicomPath?: string;
 }
 
 export enum ScanFileSourceType {

@@ -2,6 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { RabbitSubscribe, Nack, MessageHandlerErrorBehavior } from '@golevelup/nestjs-rabbitmq';
 import { ConsumeMessage } from 'amqplib';
+import { promises as fs } from 'fs';
+import { basename, join } from 'path';
 import { Repository } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 import { RABBITMQ_CONFIG } from '../rabbitmq.config';
@@ -15,6 +17,7 @@ import { Status } from '../../cases/entities/status.entity';
 import { CaseStatusHistory } from '../../cases/entities/case-status-history.entity';
 import { Scan } from '../../scans/entities/scan.entity';
 import { InferenceService } from '../../inference/inference.service';
+import { StorageService } from '../../storage/storage.service';
 import { CASE_STATUS_NAMES } from '../../cases/constants/case-status.constants';
 import { AssignmentTypeEnum } from '../../../common/enums/assignment-type.enum';
 import { StructuredLoggerService } from '../../../common/logging';
@@ -46,6 +49,7 @@ export class ClinicScanIngestionConsumer {
     @InjectRepository(Scan)
     private readonly scanRepository: Repository<Scan>,
     private readonly inferenceService: InferenceService,
+    private readonly storageService: StorageService,
     structuredLoggerService: StructuredLoggerService,
   ) {
     this.structuredLogger = structuredLoggerService.setComponent('ClinicScanIngestionConsumer');
@@ -123,6 +127,10 @@ export class ClinicScanIngestionConsumer {
       ? await this.scanRepository.findOne({ where: { scan_id: message.scanId } })
       : null;
     const scanFolderPath = this.normalizeFolderPath(message.fileSource.uri);
+    // Production scan mirroring is intentionally disabled for the local
+    // preprocessed integration test. Re-enable this line when testing clinic
+    // raw DICOM folder ingestion into application storage.
+    // const scanFolderPath = await this.pullAndUploadScanFolder(message, caseRecord.case_id, internalScanId, correlationId);
 
     const scan = existingScan || this.scanRepository.create();
     scan.scan_id = existingScan?.scan_id || internalScanId;
@@ -205,12 +213,79 @@ export class ClinicScanIngestionConsumer {
     return path.endsWith('/') ? path : `${path}/`;
   }
 
+  private async pullAndUploadScanFolder(
+    message: ScanIngestionMessage,
+    caseId: string,
+    scanId: string,
+    correlationId: string,
+  ): Promise<string> {
+    if (message.fileSource.type !== 's3') {
+      throw new Error('unsupported file source type for raw scan folder mirroring');
+    }
+
+    const sourceUri = message.fileSource.uri;
+    const mirroredPrefix = `scans/${caseId}/${scanId}/`;
+
+    if (await this.isLocalDirectory(sourceUri)) {
+      const dicomFiles = await this.listDicomFiles(sourceUri);
+      if (dicomFiles.length === 0) {
+        throw new Error(`No DICOM files found in clinic scan folder: ${sourceUri}`);
+      }
+
+      this.logger.log(
+        `[${correlationId}] Mirroring ${dicomFiles.length} DICOM files from ${sourceUri} to ${mirroredPrefix}`,
+      );
+
+      for (const filePath of dicomFiles) {
+        const body = await fs.readFile(filePath);
+        const key = `${mirroredPrefix}${basename(filePath)}`;
+        await this.storageService.uploadBuffer(key, body, 'application/dicom');
+      }
+
+      return mirroredPrefix;
+    }
+
+    this.logger.log(
+      `[${correlationId}] Using existing S3 scan folder reference ${sourceUri}`,
+    );
+    return this.normalizeFolderPath(sourceUri);
+  }
+
+  private async isLocalDirectory(path: string): Promise<boolean> {
+    try {
+      return (await fs.stat(path)).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
+  private async listDicomFiles(root: string): Promise<string[]> {
+    const entries = await fs.readdir(root, { withFileTypes: true });
+    const files = await Promise.all(entries.map(async (entry) => {
+      const entryPath = join(root, entry.name);
+      if (entry.isDirectory()) {
+        return this.listDicomFiles(entryPath);
+      }
+      if (entry.isFile() && entry.name.toLowerCase().endsWith('.dcm')) {
+        return [entryPath];
+      }
+      return [];
+    }));
+
+    return files.flat().sort();
+  }
+
   private async ensureStatusHistory(caseId: string, statusName: string): Promise<void> {
     const status = await this.statusRepository.findOne({ where: { status_name: statusName } });
     if (!status) return;
 
     await this.caseRepository.update(caseId, {
       case_status_id: status.status_id,
+    });
+
+    await this.caseStatusHistoryRepository.save({
+      case_id: caseId,
+      status_id: status.status_id,
     });
   }
 

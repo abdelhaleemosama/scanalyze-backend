@@ -100,6 +100,7 @@ export class InferenceQueueService {
 
     const messagePriority = this.mapPriorityToEnum(priority);
     const sourceMode = data.sourceMode || SourceMode.CLOUD;
+    const callbackUrl = this.resolveCallbackUrl();
 
     const jobMetadata: JobMetadata = {
       ...data.metadata,
@@ -117,7 +118,7 @@ export class InferenceQueueService {
       modelVersionId: data.modelVersionId,
       modelVersion: data.modelVersion,
       modelArtifactPath: data.modelArtifactPath,
-      callbackUrl: `${process.env.APP_BASE_URL}/api/v1/inference/callback`,
+      callbackUrl,
       priority: messagePriority,
       createdBy: data.userId,
       metadata: jobMetadata,
@@ -164,6 +165,15 @@ export class InferenceQueueService {
       jobId,
       status: 'queued',
     };
+  }
+
+  private resolveCallbackUrl(): string {
+    if (process.env.INFERENCE_CALLBACK_URL) {
+      return process.env.INFERENCE_CALLBACK_URL;
+    }
+
+    const baseUrl = (process.env.APP_BASE_URL || 'http://localhost:3000').replace(/\/+$/, '');
+    return `${baseUrl}/inference/callback`;
   }
 
   /**

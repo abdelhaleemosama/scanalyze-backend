@@ -8,6 +8,7 @@ import { ModelVersion } from './entities/model-version.entity';
 import { Scan } from '../scans/entities/scan.entity';
 import { Case } from '../cases/entities/case.entity';
 import { Status } from '../cases/entities/status.entity';
+import { CaseStatusHistory } from '../cases/entities/case-status-history.entity';
 import { StartInferenceDto } from './dto/start-inference.dto';
 import { InferenceCallbackDto } from './dto/inference-callback.dto';
 import { StorageService } from '../storage/storage.service';
@@ -32,6 +33,8 @@ export class InferenceService {
     private caseRepository: Repository<Case>,
     @InjectRepository(Status)
     private statusRepository: Repository<Status>,
+    @InjectRepository(CaseStatusHistory)
+    private caseStatusHistoryRepository: Repository<CaseStatusHistory>,
     private storageService: StorageService,
     private inferenceClientService: InferenceClientService,
     private inferenceQueueService: InferenceQueueService,
@@ -39,6 +42,27 @@ export class InferenceService {
     @Inject('REDIS_CLIENT')
     private redisClient: Redis,
   ) {}
+
+  private async updateCaseStatus(caseId: string, statusName: string): Promise<Status | null> {
+    const status = await this.statusRepository.findOne({
+      where: { status_name: statusName },
+    });
+
+    if (!status) {
+      return null;
+    }
+
+    await this.caseRepository.update(caseId, {
+      case_status_id: status.status_id,
+    });
+
+    await this.caseStatusHistoryRepository.save({
+      case_id: caseId,
+      status_id: status.status_id,
+    });
+
+    return status;
+  }
 
   private async resolvePostInferenceStatus(caseId: string): Promise<Status | null> {
     const caseRecord = await this.caseRepository.findOne({
@@ -140,6 +164,7 @@ export class InferenceService {
         s3Bucket: process.env.S3_BUCKET || process.env.AWS_S3_BUCKET || 'scanalyze-scans',
         s3Prefix: scanInputType === ScanInputType.S3_PREFIX ? inferenceFilePath : undefined,
         preprocessedPath: scanInputType === ScanInputType.PREPROCESSED ? inferenceFilePath : undefined,
+        rawDicomPath: preprocessingBypassed ? scan.file_path : undefined,
       },
       preprocessingBypassed,
       preprocessingVersion: dto.preprocessing_version,
@@ -162,15 +187,7 @@ export class InferenceService {
     await this.redisClient.setex(`job:${jobId}`, 86400, JSON.stringify(jobData));
 
     // Update case status to ai_processing
-    const aiProcessingStatus = await this.statusRepository.findOne({
-      where: { status_name: CASE_STATUS_NAMES.AI_PROCESSING },
-    });
-
-    if (aiProcessingStatus) {
-      await this.caseRepository.update(scan.case_id, {
-        case_status_id: aiProcessingStatus.status_id,
-      });
-    }
+    await this.updateCaseStatus(scan.case_id, CASE_STATUS_NAMES.AI_PROCESSING);
 
     return {
       jobId,
@@ -253,9 +270,7 @@ export class InferenceService {
       const status = await this.resolvePostInferenceStatus(jobData.caseId);
 
       if (status) {
-        await this.caseRepository.update(jobData.caseId, {
-          case_status_id: status.status_id,
-        });
+        await this.updateCaseStatus(jobData.caseId, status.status_name);
       }
 
       jobData.status = 'completed';
@@ -272,9 +287,7 @@ export class InferenceService {
       const postInferenceStatus = await this.resolvePostInferenceStatus(jobData.caseId);
 
       if (postInferenceStatus) {
-        await this.caseRepository.update(jobData.caseId, {
-          case_status_id: postInferenceStatus.status_id,
-        });
+        await this.updateCaseStatus(jobData.caseId, postInferenceStatus.status_name);
       }
 
       jobData.status = 'failed';
