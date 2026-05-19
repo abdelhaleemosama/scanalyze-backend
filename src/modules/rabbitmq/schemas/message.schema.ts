@@ -25,6 +25,11 @@ export enum MessagePriority {
   LOW = 'low',
 }
 
+export enum JobType {
+  INFERENCE = 'inference',
+  VISUALIZATION = 'visualization',
+}
+
 /**
  * Allowed source mode values for scan data location
  */
@@ -104,6 +109,7 @@ export interface BaseMessage {
  */
 export interface InferenceJobMessage extends BaseMessage {
   schemaVersion: '1.0';
+  jobType?: JobType.INFERENCE;
   jobId: string;
   scanId: string;
   caseId: string;
@@ -122,6 +128,21 @@ export interface InferenceJobMessage extends BaseMessage {
   localPath?: string;
   preprocessingBypassed: boolean;
   preprocessingVersion?: string;
+}
+
+export interface VisualizationJobMessage extends BaseMessage {
+  schemaVersion: '1.0';
+  jobType: JobType.VISUALIZATION;
+  jobId: string;
+  caseId: string;
+  diagnosisId: string;
+  callbackUrl: string;
+  priority: MessagePriority;
+  createdAt: string;
+  createdBy: string;
+  metadata: JobMetadata;
+  visualizationType: VisualizationTypeEnum;
+  sourceArtifactPath: string;
 }
 
 /**
@@ -176,7 +197,7 @@ export class MessageSchemaParser {
    * @returns Parsed and validated InferenceJobMessage
    * @throws Error with descriptive message if validation fails
    */
-  static async parseInferenceJobMessage(jsonString: string): Promise<InferenceJobMessage> {
+  static async parseInferenceJobMessage(jsonString: string): Promise<InferenceJobMessage | VisualizationJobMessage> {
     try {
       const data = JSON.parse(jsonString);
       const validationResult = await this.validateInferenceJobMessage(data);
@@ -188,7 +209,7 @@ export class MessageSchemaParser {
         throw new Error(`Message validation failed: ${errorMessages}`);
       }
       
-      return data as InferenceJobMessage;
+      return data as InferenceJobMessage | VisualizationJobMessage;
     } catch (error) {
       if (error instanceof SyntaxError) {
         throw new Error(`Invalid JSON format: ${error.message}`);
@@ -241,6 +262,19 @@ export class MessageSchemaParser {
         constraint: 'equals',
         message: `schemaVersion must be "${MESSAGE_SCHEMA_VERSION}"`,
       });
+    }
+
+    if (data.jobType && !Object.values(JobType).includes(data.jobType)) {
+      errors.push({
+        field: 'jobType',
+        value: data.jobType,
+        constraint: 'isEnum',
+        message: `jobType must be one of: ${Object.values(JobType).join(', ')}`,
+      });
+    }
+
+    if (data.jobType === JobType.VISUALIZATION) {
+      return this.validateVisualizationJobMessage(data, errors);
     }
 
     // Validate required string fields
@@ -393,6 +427,88 @@ export class MessageSchemaParser {
           message: 'localPath is required when sourceMode is "local-preprocessed"',
         });
       }
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+    };
+  }
+
+  private static async validateVisualizationJobMessage(
+    data: any,
+    errors: ValidationError[],
+  ): Promise<ValidationResult> {
+    const requiredStringFields = ['jobId', 'caseId', 'diagnosisId', 'callbackUrl', 'createdAt', 'createdBy', 'sourceArtifactPath'];
+    for (const field of requiredStringFields) {
+      if (!data[field] || typeof data[field] !== 'string') {
+        errors.push({
+          field,
+          value: data[field],
+          constraint: 'isString',
+          message: `${field} must be a non-empty string`,
+        });
+      }
+    }
+
+    const uuidFields = ['jobId', 'caseId', 'diagnosisId'];
+    for (const field of uuidFields) {
+      if (data[field] && !this.isValidUUID(data[field])) {
+        errors.push({
+          field,
+          value: data[field],
+          constraint: 'isUUID',
+          message: `${field} must be a valid UUID`,
+        });
+      }
+    }
+
+    if (data.callbackUrl && !this.isValidUrl(data.callbackUrl)) {
+      errors.push({
+        field: 'callbackUrl',
+        value: data.callbackUrl,
+        constraint: 'isUrl',
+        message: 'callbackUrl must be a valid HTTP URL',
+      });
+    }
+
+    if (!data.priority || !Object.values(MessagePriority).includes(data.priority)) {
+      errors.push({
+        field: 'priority',
+        value: data.priority,
+        constraint: 'isEnum',
+        message: `priority must be one of: ${Object.values(MessagePriority).join(', ')}`,
+      });
+    }
+
+    if (data.createdAt && !this.isValidISO8601(data.createdAt)) {
+      errors.push({
+        field: 'createdAt',
+        value: data.createdAt,
+        constraint: 'isISO8601',
+        message: 'createdAt must be a valid ISO-8601 formatted timestamp',
+      });
+    }
+
+    if (!data.metadata || typeof data.metadata !== 'object' || Array.isArray(data.metadata)) {
+      errors.push({
+        field: 'metadata',
+        value: data.metadata,
+        constraint: 'isObject',
+        message: 'metadata must be an object',
+      });
+    }
+
+    if (
+      !data.visualizationType ||
+      ![VisualizationTypeEnum.BOUNDING_BOX, VisualizationTypeEnum.HEATMAP].includes(data.visualizationType)
+    ) {
+      errors.push({
+        field: 'visualizationType',
+        value: data.visualizationType,
+        constraint: 'isIn',
+        message: `visualizationType must be one of: ${VisualizationTypeEnum.BOUNDING_BOX}, ${VisualizationTypeEnum.HEATMAP}`,
+      });
     }
 
     return {
@@ -686,6 +802,7 @@ export function createInferenceJobMessage(params: {
 }): InferenceJobMessage {
   return {
     schemaVersion: MESSAGE_SCHEMA_VERSION,
+    jobType: JobType.INFERENCE,
     jobId: params.jobId,
     scanId: params.scanId,
     caseId: params.caseId,
@@ -704,6 +821,35 @@ export function createInferenceJobMessage(params: {
     localPath: params.localPath,
     preprocessingBypassed: params.preprocessingBypassed || false,
     preprocessingVersion: params.preprocessingVersion,
+    correlationId: params.correlationId,
+  };
+}
+
+export function createVisualizationJobMessage(params: {
+  jobId: string;
+  caseId: string;
+  diagnosisId: string;
+  callbackUrl: string;
+  priority: MessagePriority;
+  createdBy: string;
+  visualizationType: VisualizationTypeEnum;
+  sourceArtifactPath: string;
+  metadata?: JobMetadata;
+  correlationId?: string;
+}): VisualizationJobMessage {
+  return {
+    schemaVersion: MESSAGE_SCHEMA_VERSION,
+    jobType: JobType.VISUALIZATION,
+    jobId: params.jobId,
+    caseId: params.caseId,
+    diagnosisId: params.diagnosisId,
+    callbackUrl: params.callbackUrl,
+    priority: params.priority,
+    createdAt: new Date().toISOString(),
+    createdBy: params.createdBy,
+    metadata: params.metadata || {},
+    visualizationType: params.visualizationType,
+    sourceArtifactPath: params.sourceArtifactPath,
     correlationId: params.correlationId,
   };
 }

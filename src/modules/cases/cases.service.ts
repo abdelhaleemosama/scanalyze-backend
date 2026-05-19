@@ -149,7 +149,19 @@ export class CasesService {
         .from('visualization', 'viz')
         .where('viz.diagnosis_id = :diagnosisId', { diagnosisId: diagnosis.diagnosis_id })
         .getMany();
-      diagnosis.visualizations = visualizations;
+      (diagnosis as any).visualizations = visualizations;
+
+      const sourceArtifactPath = (diagnosis as any).visualization_source_artifact_path;
+      (diagnosis as any).visualization_source = sourceArtifactPath
+        ? {
+            diagnosis_id: diagnosis.diagnosis_id,
+            case_id: diagnosis.case_id,
+            source_artifact_path: sourceArtifactPath,
+            metadata: (diagnosis as any).visualization_source_metadata || null,
+            created_at: (diagnosis as any).visualization_source_created_at || null,
+          }
+        : null;
+      (diagnosis as any).has_visualization_source = Boolean(sourceArtifactPath);
     }
 
     return {

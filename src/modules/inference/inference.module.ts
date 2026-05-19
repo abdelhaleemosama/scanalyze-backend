@@ -18,7 +18,15 @@ import { InferenceQueueModule } from '../inference-queue/inference-queue.module'
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([AiDiagnosis, Visualization, ModelVersion, Scan, Case, Status, CaseStatusHistory]),
+    TypeOrmModule.forFeature([
+      AiDiagnosis,
+      Visualization,
+      ModelVersion,
+      Scan,
+      Case,
+      Status,
+      CaseStatusHistory,
+    ]),
     HttpModule,
     StorageModule,
     InferenceQueueModule,

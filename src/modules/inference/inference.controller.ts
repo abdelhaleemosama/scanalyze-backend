@@ -21,6 +21,8 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleEnum } from '../../common/enums/role.enum';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
+import { CurrentUser, CurrentUserPayload } from '../../common/decorators/current-user.decorator';
+import { VisualizationTypeEnum } from '../../common/enums/visualization-type.enum';
 
 @ApiTags('inference')
 @Controller('inference')
@@ -87,6 +89,25 @@ export class InferenceController {
   @ApiResponse({ status: 200, description: 'Diagnosis retrieved successfully' })
   async getResultById(@Param('diagnosisId') diagnosisId: string) {
     return this.inferenceService.getResultById(diagnosisId);
+  }
+
+  @Post('results/:diagnosisId/visualizations')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseInterceptors(AuditInterceptor)
+  @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Request a missing visualization type for an existing diagnosis' })
+  @ApiResponse({ status: 201, description: 'Visualization request queued successfully' })
+  async requestVisualizationForDiagnosis(
+    @Param('diagnosisId') diagnosisId: string,
+    @Body() body: { visualization_type: VisualizationTypeEnum.HEATMAP | VisualizationTypeEnum.BOUNDING_BOX },
+    @CurrentUser() user: CurrentUserPayload,
+  ) {
+    return this.inferenceService.requestVisualizationForDiagnosis(
+      diagnosisId,
+      body.visualization_type,
+      user?.sub,
+    );
   }
 
   @Get('models')

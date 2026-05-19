@@ -17,6 +17,7 @@ import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import { v4 as uuidv4 } from 'uuid';
 import {
   InferenceJobMessage,
+  VisualizationJobMessage,
   ScanIngestionMessage,
   MessageSchemaParser,
   MessagePriority,
@@ -109,7 +110,7 @@ export class RabbitMQPublisherService {
    * @returns PublishResult with success status and metadata
    */
   async publishInferenceJob(
-    message: InferenceJobMessage,
+    message: InferenceJobMessage | VisualizationJobMessage,
     options?: PublishOptions,
   ): Promise<PublishResult> {
     // Check circuit breaker before attempting to publish
