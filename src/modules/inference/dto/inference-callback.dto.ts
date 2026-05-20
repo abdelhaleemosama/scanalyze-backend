@@ -60,6 +60,11 @@ export class InferenceCallbackDto {
   @IsOptional()
   findings?: string;
 
+  @ApiPropertyOptional({ description: 'Generated report text from the inference report generator' })
+  @IsString()
+  @IsOptional()
+  generated_report?: string;
+
   @ApiPropertyOptional({ description: 'Result file path' })
   @IsString()
   @IsOptional()
