@@ -16,6 +16,7 @@ export interface JobStatusResponse {
   confidence_score?: number;
   diagnosis_text?: string;
   findings?: string;
+  generated_report?: string;
   result_file_path?: string;
   visualizations?: unknown[];
   error_message?: string;

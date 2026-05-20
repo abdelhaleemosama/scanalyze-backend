@@ -359,6 +359,7 @@ export class InferenceService {
         confidence_score: dto.confidence_score || 0,
         diagnosis_text: dto.diagnosis_text || 'No diagnosis provided',
         findings: dto.findings || 'No findings provided',
+        generated_report: dto.generated_report?.trim() || null,
       });
 
       await this.saveVisualizationRows(jobData.diagnosisId, dto.visualizations || []);

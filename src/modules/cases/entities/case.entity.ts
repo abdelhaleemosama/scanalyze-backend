@@ -66,4 +66,7 @@ export class Case {
   @ManyToOne(() => Status)
   @JoinColumn({ name: 'case_status_id' })
   caseStatus!: Status;
+
+  // TODO: Extract and persist exam_title for frontend report template display.
+
 }
