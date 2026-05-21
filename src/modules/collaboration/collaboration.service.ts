@@ -7,6 +7,10 @@ import { CreateCollaborationDto } from './dto/create-collaboration.dto';
 import { UpdateCollaborationDto } from './dto/update-collaboration.dto';
 import { CollaboratorCommentDto } from './dto/collaborator-comment.dto';
 import { CollaborationLinkHelper } from '../../common/utils/collaboration-link.helper';
+import { Case } from '../cases/entities/case.entity';
+import { CaseStatusHistory } from '../cases/entities/case-status-history.entity';
+import { Status } from '../cases/entities/status.entity';
+import { CASE_STATUS_NAMES } from '../cases/constants/case-status.constants';
 
 @Injectable()
 export class CollaborationService {
@@ -32,17 +36,42 @@ export class CollaborationService {
     // Always default to 8 hours TTL regardless of any provided timestamp
     const expiryDate = CollaborationLinkHelper.calculateExpiryDate(8);
 
-    const collaboration = this.collaborationRepository.create({
-      case_id: dto.case_id,
-      doctor_inviter_id: doctorId,
-      collaborator_name: 'External collaborator',
-      collaboration_link: collaborationLink,
-      expiry_timestamp: expiryDate,
-      opinion: null,
-      message: dto.message || null,
-    });
+    return this.collaborationRepository.manager.transaction(async (manager) => {
+      const [caseRecord, collaborationPendingStatus] = await Promise.all([
+        manager.findOne(Case, { where: { case_id: dto.case_id } }),
+        manager.findOne(Status, {
+          where: { status_name: CASE_STATUS_NAMES.COLLABORATION_PENDING },
+        }),
+      ]);
 
-    return this.collaborationRepository.save(collaboration);
+      if (!caseRecord) {
+        throw new NotFoundException('Case not found');
+      }
+
+      if (!collaborationPendingStatus) {
+        throw new NotFoundException('Collaboration Pending status not found');
+      }
+
+      const collaboration = manager.create(Collaboration, {
+        case_id: dto.case_id,
+        doctor_inviter_id: doctorId,
+        collaborator_name: 'External collaborator',
+        collaboration_link: collaborationLink,
+        expiry_timestamp: expiryDate,
+        opinion: null,
+        message: dto.message || null,
+      });
+
+      caseRecord.case_status_id = collaborationPendingStatus.status_id;
+
+      await manager.save(Case, caseRecord);
+      await manager.save(CaseStatusHistory, {
+        case_id: dto.case_id,
+        status_id: collaborationPendingStatus.status_id,
+      });
+
+      return manager.save(Collaboration, collaboration);
+    });
   }
 
   /**
