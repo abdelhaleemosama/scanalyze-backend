@@ -48,4 +48,9 @@ export class FilterCasesDto extends PaginationDto {
   @IsOptional()
   @IsDateString()
   toDate?: string;
+
+  @ApiPropertyOptional({ description: 'Search by case ID or patient ID (partial match)' })
+  @IsOptional()
+  @IsString()
+  search?: string;
 }

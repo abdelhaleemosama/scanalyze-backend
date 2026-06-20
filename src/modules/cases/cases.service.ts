@@ -76,6 +76,13 @@ export class CasesService {
       query.andWhere('case.created_at <= :toDate', { toDate: new Date(filters.toDate) });
     }
 
+    if (filters.search) {
+      query.andWhere(
+        '(CAST(case.case_id AS text) ILIKE :search OR CAST(case.patient_id AS text) ILIKE :search)',
+        { search: `%${filters.search}%` },
+      );
+    }
+
     const [data, total] = await query
       .skip((page - 1) * limit)
       .take(limit)
@@ -201,6 +208,10 @@ export class CasesService {
   async update(id: string, dto: UpdateCaseDto, user: CurrentUserPayload) {
     const caseRecord = await this.findOne(id, user);
 
+    if (caseRecord.finalized_at) {
+      throw new ForbiddenException('Cannot modify a finalized case');
+    }
+
     if (dto.patient_id) caseRecord.patient_id = dto.patient_id;
     if (dto.specialty_id) caseRecord.specialty_id = dto.specialty_id;
     if (dto.assignment_type) caseRecord.assignment_type = dto.assignment_type;
@@ -215,6 +226,10 @@ export class CasesService {
 
     if (!caseRecord) {
       throw new NotFoundException('Case not found');
+    }
+
+    if (caseRecord.finalized_at) {
+      throw new ForbiddenException('Cannot assign a doctor to a finalized case');
     }
 
     caseRecord.assigned_doctor_id = doctorId;

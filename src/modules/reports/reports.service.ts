@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Report } from './entities/report.entity';
@@ -44,6 +44,14 @@ export class ReportsService {
 
   async update(id: string, dto: UpdateReportDto) {
     const report = await this.findOne(id);
+
+    if (report.is_final) {
+      throw new ForbiddenException('Cannot modify a finalized report');
+    }
+
+    if (report.case?.finalized_at) {
+      throw new ForbiddenException('Cannot modify a report belonging to a finalized case');
+    }
 
     if (dto.content) {
       report.content = dto.content;
