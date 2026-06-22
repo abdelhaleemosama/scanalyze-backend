@@ -2,8 +2,10 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
+import { Request } from 'express';
 import Redis from 'ioredis';
 import { Inject } from '@nestjs/common';
+import { ACCESS_COOKIE } from '../cookies';
 
 export interface JwtPayload {
   sub: string;
@@ -14,6 +16,11 @@ export interface JwtPayload {
   exp: number;
 }
 
+function extractFromCookie(req: Request): string | null {
+  const cookies = (req as Request & { cookies?: Record<string, string> }).cookies;
+  return cookies?.[ACCESS_COOKIE] || null;
+}
+
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(
@@ -21,16 +28,22 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     @Inject('REDIS_CLIENT') private redisClient: Redis,
   ) {
     super({
-      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      // Cookie first (preferred httpOnly transport), fall back to Authorization
+      // header for non-browser clients during migration.
+      jwtFromRequest: ExtractJwt.fromExtractors([
+        extractFromCookie,
+        ExtractJwt.fromAuthHeaderAsBearerToken(),
+      ]),
       ignoreExpiration: false,
       secretOrKey: configService.get<string>('jwt.secret'),
       algorithms: [configService.get<string>('jwt.algorithm') || 'HS256'],
       issuer: configService.get<string>('jwt.issuer'),
       audience: configService.get<string>('jwt.audience'),
+      passReqToCallback: true,
     });
   }
 
-  async validate(payload: JwtPayload) {
+  async validate(req: Request, payload: JwtPayload) {
     const sessionKey = `session:${payload.sub}:${payload.jti}`;
     const session = await this.redisClient.get(sessionKey);
 
@@ -43,6 +56,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (!sessionData.isActive) {
       throw new UnauthorizedException('User session is not active');
     }
+
+    // Tag how the request authenticated so the CSRF guard can require the
+    // double-submit token only on cookie-authenticated state-changing calls.
+    const authedViaCookie = !!extractFromCookie(req);
+    (req as Request & { authVia?: 'cookie' | 'bearer' }).authVia = authedViaCookie
+      ? 'cookie'
+      : 'bearer';
 
     return {
       sub: payload.sub,

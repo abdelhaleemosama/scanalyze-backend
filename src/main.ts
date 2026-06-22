@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { json, urlencoded } from 'express';
+import * as cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 import { CustomValidationPipe } from './common/pipes/validation.pipe';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
@@ -32,6 +33,7 @@ async function bootstrap() {
   };
   app.use(json({ limit: '1mb', verify: rawBodySaver }));
   app.use(urlencoded({ extended: true, limit: '1mb', verify: rawBodySaver }));
+  app.use(cookieParser());
 
   app.useGlobalPipes(new CustomValidationPipe());
   app.useGlobalFilters(new HttpExceptionFilter());

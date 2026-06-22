@@ -136,6 +136,8 @@ export class AuthService {
     return {
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
+      accessTtlSeconds: tokens.accessTtlSeconds,
+      refreshTtlSeconds: tokens.refreshTtlSeconds,
       expiresIn: this.configService.get('jwt.accessExpiry'),
       user: {
         user_id: user.user_id,
@@ -237,6 +239,8 @@ export class AuthService {
     return {
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
+      accessTtlSeconds: tokens.accessTtlSeconds,
+      refreshTtlSeconds: tokens.refreshTtlSeconds,
       expiresIn: this.configService.get('jwt.accessExpiry'),
     };
   }
@@ -322,6 +326,11 @@ export class AuthService {
     // CPU per refresh.
     await this.redisClient.setex(refreshKey, refreshTtl, hashRefreshToken(refreshToken));
 
-    return { accessToken, refreshToken };
+    return {
+      accessToken,
+      refreshToken,
+      accessTtlSeconds: sessionTtl,
+      refreshTtlSeconds: refreshTtl,
+    };
   }
 }

@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { CsrfGuard } from './common/guards/csrf.guard';
 
 // Core Modules
 import { AuthModule } from './modules/auth/auth.module';
@@ -40,7 +41,11 @@ import { LoggingMiddleware } from './common/middleware/logging.middleware';
 import { LoggingModule } from './common/logging';
 
 @Module({
-  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+  providers: [
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // Ordered after auth: CsrfGuard relies on req.authVia set by JwtStrategy.
+    { provide: APP_GUARD, useClass: CsrfGuard },
+  ],
   imports: [
     // Configuration
     ConfigModule.forRoot({

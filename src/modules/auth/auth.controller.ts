@@ -1,6 +1,18 @@
-import { Controller, Get, Post, Body, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Req,
+  Res,
+  UseGuards,
+  HttpCode,
+  HttpStatus,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
@@ -8,6 +20,13 @@ import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { CurrentUser, CurrentUserPayload } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { Public } from '../../common/decorators/public.decorator';
+import {
+  ACCESS_COOKIE,
+  CSRF_COOKIE,
+  REFRESH_COOKIE,
+  clearAuthCookies,
+  setAuthCookies,
+} from './cookies';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -33,8 +52,19 @@ export class AuthController {
   @ApiOperation({ summary: 'Login with username and password' })
   @ApiResponse({ status: 200, description: 'Login successful' })
   @ApiResponse({ status: 401, description: 'Invalid credentials' })
-  async login(@Body() dto: LoginDto) {
-    return this.authService.login(dto);
+  async login(
+    @Body() dto: LoginDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.authService.login(dto);
+    const csrf = setAuthCookies(
+      res,
+      { accessToken: result.accessToken, refreshToken: result.refreshToken },
+      { accessSeconds: result.accessTtlSeconds, refreshSeconds: result.refreshTtlSeconds },
+    );
+    // Expose the CSRF token in the response too so the SPA can pick it up on
+    // initial login without an extra round-trip.
+    return { ...result, csrfToken: csrf };
   }
 
   @Post('refresh')
@@ -43,8 +73,24 @@ export class AuthController {
   @ApiOperation({ summary: 'Refresh access token' })
   @ApiResponse({ status: 200, description: 'Token refreshed successfully' })
   @ApiResponse({ status: 401, description: 'Invalid refresh token' })
-  async refresh(@Body() dto: RefreshTokenDto) {
-    return this.authService.refreshToken(dto);
+  async refresh(
+    @Body() dto: RefreshTokenDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const cookieToken = (req.cookies as Record<string, string> | undefined)?.[REFRESH_COOKIE];
+    const refreshToken = cookieToken || dto.refreshToken;
+    if (!refreshToken) {
+      throw new UnauthorizedException('Missing refresh token');
+    }
+
+    const result = await this.authService.refreshToken({ refreshToken });
+    const csrf = setAuthCookies(
+      res,
+      { accessToken: result.accessToken, refreshToken: result.refreshToken },
+      { accessSeconds: result.accessTtlSeconds, refreshSeconds: result.refreshTtlSeconds },
+    );
+    return { ...result, csrfToken: csrf };
   }
 
   @Post('logout')
@@ -54,8 +100,13 @@ export class AuthController {
   @ApiOperation({ summary: 'Logout and invalidate session' })
   @ApiResponse({ status: 200, description: 'Logged out successfully' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
-  async logout(@CurrentUser() user: CurrentUserPayload) {
-    return this.authService.logout(user.sub, user.jti);
+  async logout(
+    @CurrentUser() user: CurrentUserPayload,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.authService.logout(user.sub, user.jti);
+    clearAuthCookies(res);
+    return result;
   }
 
   @Get('me')
@@ -82,3 +133,6 @@ export class AuthController {
     return this.authService.changePassword(user.sub, body.oldPassword, body.newPassword);
   }
 }
+
+// Re-export so other modules don't reach into ./cookies directly.
+export { ACCESS_COOKIE, REFRESH_COOKIE, CSRF_COOKIE };
