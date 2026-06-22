@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Logger,
   UnauthorizedException,
   ConflictException,
   BadRequestException,
@@ -21,6 +22,8 @@ import { RefreshTokenDto } from './dto/refresh-token.dto';
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     @InjectRepository(User)
     private userRepository: Repository<User>,
@@ -135,47 +138,51 @@ export class AuthService {
   }
 
   async refreshToken(dto: RefreshTokenDto) {
+    let payload: { sub: string };
     try {
-      console.log('Received refresh token:', dto.refreshToken);
-      const payload = this.jwtService.verify(dto.refreshToken, {
-        secret: this.configService.get('jwt.secret'),
+      payload = this.jwtService.verify(dto.refreshToken, {
+        secret: this.configService.get('jwt.refreshSecret'),
+        algorithms: [this.configService.get('jwt.algorithm') || 'HS256'],
+        issuer: this.configService.get('jwt.issuer'),
+        audience: this.configService.get('jwt.audience'),
       });
-
-      const refreshKey = `refresh:${payload.sub}`;
-      const storedToken = await this.redisClient.get(refreshKey);
-
-      console.log('Stored refresh token:', storedToken);
-      console.log('Provided refresh token:', dto.refreshToken);
-      if (!storedToken) {
-        throw new UnauthorizedException('Invalid refresh token');
-      }
-
-      const isValid = await bcrypt.compare(dto.refreshToken, storedToken);
-
-      if (!isValid) {
-        throw new UnauthorizedException('Invalid refresh token');
-      }
-
-      const user = await this.userRepository.findOne({
-        where: { user_id: payload.sub },
-        relations: ['role'],
-      });
-
-      if (!user || !user.is_active) {
-        throw new UnauthorizedException('User not found or inactive');
-      }
-
-      const tokens = await this.generateTokens(user);
-
-      return {
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
-        expiresIn: this.configService.get('jwt.accessExpiry'),
-      };
     } catch (error) {
-      console.error('Error occurred while refreshing token:', error);
+      // Log without ever emitting the token itself.
+      this.logger.warn(
+        `Refresh token verification failed: ${(error as Error).name}`,
+      );
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
+
+    const refreshKey = `refresh:${payload.sub}`;
+    const storedToken = await this.redisClient.get(refreshKey);
+
+    if (!storedToken) {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    const isValid = await bcrypt.compare(dto.refreshToken, storedToken);
+
+    if (!isValid) {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    const user = await this.userRepository.findOne({
+      where: { user_id: payload.sub },
+      relations: ['role'],
+    });
+
+    if (!user || !user.is_active) {
+      throw new UnauthorizedException('User not found or inactive');
+    }
+
+    const tokens = await this.generateTokens(user);
+
+    return {
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      expiresIn: this.configService.get('jwt.accessExpiry'),
+    };
   }
 
   async changePassword(userId: string, oldPassword: string, newPassword: string) {
@@ -202,6 +209,9 @@ export class AuthService {
 
   private async generateTokens(user: User) {
     const jti = uuidv4();
+    const algorithm = this.configService.get('jwt.algorithm') || 'HS256';
+    const issuer = this.configService.get('jwt.issuer');
+    const audience = this.configService.get('jwt.audience');
 
     const payload = {
       sub: user.user_id,
@@ -211,12 +221,22 @@ export class AuthService {
     };
 
     const accessToken = this.jwtService.sign(payload, {
+      secret: this.configService.get('jwt.secret'),
       expiresIn: this.configService.get('jwt.accessExpiry'),
+      algorithm,
+      issuer,
+      audience,
     });
 
     const refreshToken = this.jwtService.sign(
-      { sub: user.user_id },
-      { expiresIn: this.configService.get('jwt.refreshExpiry') },
+      { sub: user.user_id, jti },
+      {
+        secret: this.configService.get('jwt.refreshSecret'),
+        expiresIn: this.configService.get('jwt.refreshExpiry'),
+        algorithm,
+        issuer,
+        audience,
+      },
     );
 
     const sessionKey = `session:${user.user_id}:${jti}`;

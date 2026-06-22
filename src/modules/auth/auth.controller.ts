@@ -42,7 +42,6 @@ export class AuthController {
   @ApiResponse({ status: 200, description: 'Token refreshed successfully' })
   @ApiResponse({ status: 401, description: 'Invalid refresh token' })
   async refresh(@Body() dto: RefreshTokenDto) {
-    console.log('Received refresh token in controller:', dto);
     return this.authService.refreshToken(dto);
   }
 
