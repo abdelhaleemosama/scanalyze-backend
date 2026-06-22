@@ -267,7 +267,16 @@ export class ClinicScanIngestionConsumer {
   private async isLocalDirectory(path: string): Promise<boolean> {
     try {
       return (await fs.stat(path)).isDirectory();
-    } catch {
+    } catch (error) {
+      // ENOENT is the expected "not present locally" answer; anything else
+      // (permissions, IO error) is worth surfacing so it doesn't masquerade
+      // as "not a local directory" forever.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        this.logger.warn(
+          `Failed to stat candidate local directory ${path}: ${(error as Error).message}`,
+        );
+      }
       return false;
     }
   }

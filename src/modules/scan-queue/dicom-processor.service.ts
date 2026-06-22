@@ -116,9 +116,14 @@ export class DicomProcessorService {
   }
 
   private getStringValue(dataSet: any, tag: string): string {
+    // Missing DICOM tags are common and expected; downgrade to debug so the
+    // failure is still observable in verbose mode without spamming prod logs.
     try {
       return dataSet.string(tag) || '';
-    } catch {
+    } catch (error) {
+      this.logger.debug(
+        `DICOM tag ${tag} not readable as string: ${(error as Error).message}`,
+      );
       return '';
     }
   }
@@ -126,7 +131,10 @@ export class DicomProcessorService {
   private getIntValue(dataSet: any, tag: string): number {
     try {
       return dataSet.uint16(tag) || 0;
-    } catch {
+    } catch (error) {
+      this.logger.debug(
+        `DICOM tag ${tag} not readable as uint16: ${(error as Error).message}`,
+      );
       return 0;
     }
   }

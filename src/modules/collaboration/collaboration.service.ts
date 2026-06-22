@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Like, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -14,6 +14,8 @@ import { CASE_STATUS_NAMES } from '../cases/constants/case-status.constants';
 
 @Injectable()
 export class CollaborationService {
+  private readonly logger = new Logger(CollaborationService.name);
+
   constructor(
     @InjectRepository(Collaboration)
     private collaborationRepository: Repository<Collaboration>,
@@ -140,11 +142,16 @@ export class CollaborationService {
       throw new ForbiddenException('This collaboration link has expired (8-hour TTL)');
     }
 
-    // Append comment to the opinion field as JSON array string
+    // Append comment to the opinion field as JSON array string. If the
+    // stored value is corrupted (manual DB edit, schema drift) treat it as
+    // empty but log the discard so we don't quietly throw away data.
     let existing: Array<{ author: string; text: string; time: string }> = [];
     try {
       existing = collaboration.opinion ? JSON.parse(collaboration.opinion) : [];
-    } catch {
+    } catch (error) {
+      this.logger.warn(
+        `Collaboration ${collaboration.collaboration_id} has unparseable opinion JSON; resetting (${(error as Error).message})`,
+      );
       existing = [];
     }
 
