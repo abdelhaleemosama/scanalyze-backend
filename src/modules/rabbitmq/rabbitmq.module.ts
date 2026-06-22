@@ -17,6 +17,7 @@ import { RabbitMQConfigFactory, RABBITMQ_CONFIG } from './rabbitmq.config';
 import { RabbitMQPublisherService } from './services/rabbitmq-publisher.service';
 import { DLQAdminService } from './services/dlq-admin.service';
 import { PrometheusMetricsService } from './services/prometheus-metrics.service';
+import { ConsumerShutdownService } from './services/consumer-shutdown.service';
 import { CallbackRetryConsumer } from './consumers/callback-retry.consumer';
 import { ClinicScanIngestionConsumer } from './consumers/clinic-scan-ingestion.consumer';
 import { DLQAdminController } from './controllers/dlq-admin.controller';
@@ -131,9 +132,16 @@ import { Scan } from '../scans/entities/scan.entity';
     RabbitMQPublisherService,
     DLQAdminService,
     PrometheusMetricsService,
+    ConsumerShutdownService,
     CallbackRetryConsumer,
     ClinicScanIngestionConsumer,
   ],
-  exports: [RabbitMQModule, RabbitMQPublisherService, DLQAdminService, PrometheusMetricsService],
+  exports: [
+    RabbitMQModule,
+    RabbitMQPublisherService,
+    DLQAdminService,
+    PrometheusMetricsService,
+    ConsumerShutdownService,
+  ],
 })
 export class RabbitmqModule { }

@@ -21,6 +21,7 @@ import { StorageService } from '../../storage/storage.service';
 import { CASE_STATUS_NAMES } from '../../cases/constants/case-status.constants';
 import { AssignmentTypeEnum } from '../../../common/enums/assignment-type.enum';
 import { StructuredLoggerService } from '../../../common/logging';
+import { ConsumerShutdownService } from '../services/consumer-shutdown.service';
 
 enum ErrorType {
   TRANSIENT = 'transient',
@@ -50,6 +51,7 @@ export class ClinicScanIngestionConsumer {
     private readonly scanRepository: Repository<Scan>,
     private readonly inferenceService: InferenceService,
     private readonly storageService: StorageService,
+    private readonly shutdown: ConsumerShutdownService,
     structuredLoggerService: StructuredLoggerService,
   ) {
     this.structuredLogger = structuredLoggerService.setComponent('ClinicScanIngestionConsumer');
@@ -73,36 +75,47 @@ export class ClinicScanIngestionConsumer {
   async handleScanIngestion(
     message: ScanIngestionMessage,
     amqpMsg: ConsumeMessage,
-  ): Promise<void> {
+  ): Promise<void | Nack> {
     const correlationId = message.correlationId || message.scanId || message.patient?.clinicId || uuidv4();
 
-    this.logger.log(
-      `[${correlationId}] Received clinic scan folder ${message.fileSource?.uri}`,
-    );
+    // During shutdown, requeue immediately rather than starting new work
+    // we can't guarantee to finish.
+    if (this.shutdown.isShuttingDown()) {
+      this.logger.warn(
+        `[${correlationId}] Refusing new scan ingestion during shutdown; requeueing`,
+      );
+      return new Nack(true);
+    }
 
-    this.structuredLogger.logMessageConsume(
-      RABBITMQ_CONFIG.SCAN_INGESTION_QUEUE,
-      message.scanId || message.fileSource?.uri || correlationId,
-      correlationId,
-      {
-        patient_clinic_id: message.patient?.clinicId,
-        scan_folder: message.fileSource?.uri,
-      },
-    );
+    return this.shutdown.trackInFlight('ClinicScanIngestionConsumer', async () => {
+      this.logger.log(
+        `[${correlationId}] Received clinic scan folder ${message.fileSource?.uri}`,
+      );
 
-    try {
-      await this.validateMessage(message);
-      await this.ingestScan(message, correlationId);
-
-      this.structuredLogger.logMessageAck(
+      this.structuredLogger.logMessageConsume(
         RABBITMQ_CONFIG.SCAN_INGESTION_QUEUE,
         message.scanId || message.fileSource?.uri || correlationId,
         correlationId,
+        {
+          patient_clinic_id: message.patient?.clinicId,
+          scan_folder: message.fileSource?.uri,
+        },
       );
-    } catch (error) {
-      const classification = this.classifyError(error as Error);
-      await this.handleError(error as Error, classification, message, amqpMsg, correlationId);
-    }
+
+      try {
+        await this.validateMessage(message);
+        await this.ingestScan(message, correlationId);
+
+        this.structuredLogger.logMessageAck(
+          RABBITMQ_CONFIG.SCAN_INGESTION_QUEUE,
+          message.scanId || message.fileSource?.uri || correlationId,
+          correlationId,
+        );
+      } catch (error) {
+        const classification = this.classifyError(error as Error);
+        await this.handleError(error as Error, classification, message, amqpMsg, correlationId);
+      }
+    });
   }
 
   private async validateMessage(message: ScanIngestionMessage): Promise<void> {

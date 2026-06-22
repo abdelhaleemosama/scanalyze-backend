@@ -21,6 +21,7 @@ import { ConsumeMessage } from 'amqplib';
 import { RABBITMQ_CONFIG } from '../rabbitmq.config';
 import { InferenceService } from '../../inference/inference.service';
 import { InferenceCallbackDto } from '../../inference/dto/inference-callback.dto';
+import { ConsumerShutdownService } from '../services/consumer-shutdown.service';
 
 /**
  * Message structure for callback retry queue
@@ -80,6 +81,7 @@ export class CallbackRetryConsumer {
 
   constructor(
     private readonly inferenceService: InferenceService,
+    private readonly shutdown: ConsumerShutdownService,
   ) {}
 
   /**
@@ -105,47 +107,56 @@ export class CallbackRetryConsumer {
   async handleCallbackRetry(
     message: CallbackRetryMessage,
     amqpMsg: ConsumeMessage,
-  ): Promise<void> {
+  ): Promise<void | Nack> {
     const { jobId, callbackPayload, correlationId, httpRetryAttempts, lastHttpError } = message;
     const effectiveCorrelationId = correlationId || jobId;
 
-    // REQ-13.6: Log callback receipt with matching correlation_id
-    this.logger.log(
-      `[${effectiveCorrelationId}] Received callback retry message for job ${jobId}, ` +
-        `status=${callbackPayload.status}, httpRetryAttempts=${httpRetryAttempts || 'unknown'}, ` +
-        `lastHttpError=${lastHttpError || 'none'}`,
-    );
-
-    try {
-      // Validate message structure
-      this.validateMessage(message, effectiveCorrelationId);
-
-      // Process the callback asynchronously
-      await this.processCallback(message, effectiveCorrelationId);
-
-      // REQ-7.1: Acknowledge message after successful processing
-      this.logger.log(
-        `[${effectiveCorrelationId}] Successfully processed callback retry for job ${jobId}, acknowledging message`,
+    if (this.shutdown.isShuttingDown()) {
+      this.logger.warn(
+        `[${effectiveCorrelationId}] Refusing callback retry during shutdown; requeueing`,
       );
-      // Message is automatically acknowledged when handler completes successfully
-    } catch (error) {
-      // Classify error and determine retry strategy
-      const classification = this.classifyError(error as Error);
-
-      this.logger.error(
-        `[${effectiveCorrelationId}] Failed to process callback retry for job ${jobId}: ${(error as Error).message}, ` +
-          `errorType=${classification.type}, reason=${classification.reason}`,
-      );
-
-      // Handle error based on classification
-      await this.handleError(
-        error as Error,
-        classification,
-        message,
-        amqpMsg,
-        effectiveCorrelationId,
-      );
+      return new Nack(true);
     }
+
+    return this.shutdown.trackInFlight('CallbackRetryConsumer', async () => {
+      // REQ-13.6: Log callback receipt with matching correlation_id
+      this.logger.log(
+        `[${effectiveCorrelationId}] Received callback retry message for job ${jobId}, ` +
+          `status=${callbackPayload.status}, httpRetryAttempts=${httpRetryAttempts || 'unknown'}, ` +
+          `lastHttpError=${lastHttpError || 'none'}`,
+      );
+
+      try {
+        // Validate message structure
+        this.validateMessage(message, effectiveCorrelationId);
+
+        // Process the callback asynchronously
+        await this.processCallback(message, effectiveCorrelationId);
+
+        // REQ-7.1: Acknowledge message after successful processing
+        this.logger.log(
+          `[${effectiveCorrelationId}] Successfully processed callback retry for job ${jobId}, acknowledging message`,
+        );
+        // Message is automatically acknowledged when handler completes successfully
+      } catch (error) {
+        // Classify error and determine retry strategy
+        const classification = this.classifyError(error as Error);
+
+        this.logger.error(
+          `[${effectiveCorrelationId}] Failed to process callback retry for job ${jobId}: ${(error as Error).message}, ` +
+            `errorType=${classification.type}, reason=${classification.reason}`,
+        );
+
+        // Handle error based on classification
+        await this.handleError(
+          error as Error,
+          classification,
+          message,
+          amqpMsg,
+          effectiveCorrelationId,
+        );
+      }
+    });
   }
 
   /**
