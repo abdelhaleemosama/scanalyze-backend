@@ -15,6 +15,7 @@ import { Status } from '../cases/entities/status.entity';
 import { CaseStatusHistory } from '../cases/entities/case-status-history.entity';
 import { StorageModule } from '../storage/storage.module';
 import { InferenceQueueModule } from '../inference-queue/inference-queue.module';
+import { InferenceCallbackGuard } from '../../common/guards/inference-callback.guard';
 
 @Module({
   imports: [
@@ -37,6 +38,7 @@ import { InferenceQueueModule } from '../inference-queue/inference-queue.module'
     InferenceClientService,
     InferencePollerService,
     AnonymizationService,
+    InferenceCallbackGuard,
   ],
   exports: [InferenceService],
 })

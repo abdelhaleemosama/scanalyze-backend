@@ -7,17 +7,15 @@ import {
   Param,
   UseGuards,
   UseInterceptors,
-  Headers,
-  UnauthorizedException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiHeader } from '@nestjs/swagger';
-import { ConfigService } from '@nestjs/config';
 import { InferenceService } from './inference.service';
 import { StartInferenceDto } from './dto/start-inference.dto';
 import { InferenceCallbackDto } from './dto/inference-callback.dto';
 import { CreateModelDto } from './dto/create-model.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { InferenceCallbackGuard } from '../../common/guards/inference-callback.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleEnum } from '../../common/enums/role.enum';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
@@ -27,10 +25,7 @@ import { VisualizationTypeEnum } from '../../common/enums/visualization-type.enu
 @ApiTags('inference')
 @Controller('inference')
 export class InferenceController {
-  constructor(
-    private readonly inferenceService: InferenceService,
-    private configService: ConfigService,
-  ) {}
+  constructor(private readonly inferenceService: InferenceService) {}
 
   @Post('start')
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -54,20 +49,16 @@ export class InferenceController {
   }
 
   @Post('callback')
-  @ApiHeader({ name: 'x-inference-api-key', required: true })
+  @UseGuards(InferenceCallbackGuard)
+  @ApiHeader({
+    name: 'X-Inference-Signature',
+    required: true,
+    description: 'HMAC-SHA256 over `${unixSeconds}.${rawBody}` as t=<sec>,v1=<hex>',
+  })
   @ApiOperation({ summary: 'AI service callback endpoint (internal use)' })
   @ApiResponse({ status: 200, description: 'Callback processed successfully' })
-  @ApiResponse({ status: 401, description: 'Invalid API key' })
-  async handleCallback(
-    @Headers('x-inference-api-key') apiKey: string,
-    @Body() dto: InferenceCallbackDto,
-  ) {
-    const expectedKey = this.configService.get<string>('INFERENCE_CALLBACK_SECRET');
-
-    if (!apiKey || apiKey !== expectedKey) {
-      throw new UnauthorizedException('Invalid API key');
-    }
-
+  @ApiResponse({ status: 401, description: 'Invalid or missing signature' })
+  async handleCallback(@Body() dto: InferenceCallbackDto) {
     return this.inferenceService.handleCallback(dto);
   }
 
@@ -197,22 +188,18 @@ export class InferenceController {
   }
 
   @Post('regenerate-url/:jobId')
-  @ApiHeader({ name: 'x-inference-api-key', required: true })
+  @UseGuards(InferenceCallbackGuard)
+  @ApiHeader({
+    name: 'X-Inference-Signature',
+    required: true,
+    description: 'HMAC-SHA256 over `${unixSeconds}.${rawBody}` as t=<sec>,v1=<hex>',
+  })
   @ApiOperation({ summary: 'Regenerate S3 presigned URL for a job (AI Worker use)' })
   @ApiResponse({ status: 200, description: 'Presigned URL regenerated successfully' })
-  @ApiResponse({ status: 401, description: 'Invalid API key' })
+  @ApiResponse({ status: 401, description: 'Invalid or missing signature' })
   @ApiResponse({ status: 404, description: 'Job not found' })
   @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
-  async regeneratePresignedUrl(
-    @Headers('x-inference-api-key') apiKey: string,
-    @Param('jobId') jobId: string,
-  ) {
-    const expectedKey = this.configService.get<string>('INFERENCE_CALLBACK_SECRET');
-
-    if (!apiKey || apiKey !== expectedKey) {
-      throw new UnauthorizedException('Invalid API key');
-    }
-
+  async regeneratePresignedUrl(@Param('jobId') jobId: string) {
     return this.inferenceService.regeneratePresignedUrl(jobId);
   }
 }

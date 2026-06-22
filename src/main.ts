@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import { json, urlencoded } from 'express';
 import { AppModule } from './app.module';
 import { CustomValidationPipe } from './common/pipes/validation.pipe';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
@@ -21,6 +22,16 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
   app.enableShutdownHooks();
+
+  // Capture the raw request body so the inference callback guard can verify
+  // its HMAC signature. Bound to 1MB so this can't be used to drive memory
+  // pressure on unrelated endpoints; multipart upload routes don't pass
+  // through these parsers.
+  const rawBodySaver = (req: any, _res: any, buf: Buffer) => {
+    if (buf && buf.length) req.rawBody = buf;
+  };
+  app.use(json({ limit: '1mb', verify: rawBodySaver }));
+  app.use(urlencoded({ extended: true, limit: '1mb', verify: rawBodySaver }));
 
   app.useGlobalPipes(new CustomValidationPipe());
   app.useGlobalFilters(new HttpExceptionFilter());
