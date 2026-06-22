@@ -1,6 +1,8 @@
 import { Module, MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 
 // Core Modules
 import { AuthModule } from './modules/auth/auth.module';
@@ -38,6 +40,7 @@ import { LoggingMiddleware } from './common/middleware/logging.middleware';
 import { LoggingModule } from './common/logging';
 
 @Module({
+  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
   imports: [
     // Configuration
     ConfigModule.forRoot({
@@ -53,6 +56,16 @@ import { LoggingModule } from './common/logging';
         configService.get('database'),
       inject: [ConfigService],
     }),
+
+    // Rate limiting. Named throttlers let individual controllers opt into
+    // stricter or looser limits via @Throttle({ <name>: { limit, ttl } }).
+    // NOTE: in-memory storage caps requests per process; behind multiple
+    // replicas, swap in a Redis-backed ThrottlerStorage.
+    ThrottlerModule.forRoot([
+      { name: 'default', ttl: 60_000, limit: 120 },
+      { name: 'auth', ttl: 60_000, limit: 10 },
+      { name: 'callback', ttl: 60_000, limit: 600 },
+    ]),
 
     // Core Modules
     RedisModule,

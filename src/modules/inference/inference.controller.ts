@@ -9,6 +9,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiHeader } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { InferenceService } from './inference.service';
 import { StartInferenceDto } from './dto/start-inference.dto';
 import { InferenceCallbackDto } from './dto/inference-callback.dto';
@@ -50,6 +51,7 @@ export class InferenceController {
 
   @Post('callback')
   @UseGuards(InferenceCallbackGuard)
+  @Throttle({ callback: { limit: 600, ttl: 60_000 } })
   @ApiHeader({
     name: 'X-Inference-Signature',
     required: true,
@@ -189,6 +191,7 @@ export class InferenceController {
 
   @Post('regenerate-url/:jobId')
   @UseGuards(InferenceCallbackGuard)
+  @Throttle({ callback: { limit: 600, ttl: 60_000 } })
   @ApiHeader({
     name: 'X-Inference-Signature',
     required: true,

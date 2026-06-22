@@ -11,7 +11,9 @@ import { Public } from '../../common/decorators/public.decorator';
 
 @ApiTags('auth')
 @Controller('auth')
-@Throttle({ default: { limit: 10, ttl: 60000 } })
+// Use the stricter 'auth' named throttler (10 req/min/IP) on every route in
+// this controller; brute-forcing login/refresh hits this limit fast.
+@Throttle({ auth: { limit: 10, ttl: 60_000 } })
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
