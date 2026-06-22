@@ -11,6 +11,7 @@ import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
+import { createHash, timingSafeEqual } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import Redis from 'ioredis';
 import { User } from '../users/entities/user.entity';
@@ -19,6 +20,19 @@ import { RoleEnum } from '../../common/enums/role.enum';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
+
+/** SHA-256 hex of a refresh JWT, used as its Redis fingerprint. */
+function hashRefreshToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+/** Constant-time compare of two equal-length hex strings. */
+function constantTimeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  const aBuf = Buffer.from(a);
+  const bBuf = Buffer.from(b);
+  return timingSafeEqual(aBuf, bBuf);
+}
 
 /**
  * Parse a duration string like '15m', '12h', '7d', '900s', or a numeric
@@ -200,9 +214,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
-    const isValid = await bcrypt.compare(dto.refreshToken, storedToken);
-
-    if (!isValid) {
+    if (!constantTimeHexEqual(hashRefreshToken(dto.refreshToken), storedToken)) {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
@@ -304,8 +316,11 @@ export class AuthService {
     await this.redisClient.setex(sessionKey, sessionTtl, JSON.stringify(sessionData));
 
     const refreshKey = `refresh:${user.user_id}:${jti}`;
-    const hashedRefreshToken = await bcrypt.hash(refreshToken, 10);
-    await this.redisClient.setex(refreshKey, refreshTtl, hashedRefreshToken);
+    // SHA-256 of the JWT is sufficient here: the input is already high-
+    // entropy and server-only, so the expensive properties of bcrypt
+    // (slow KDF, salt) buy nothing. SHA-256 avoids spending ~100 ms of
+    // CPU per refresh.
+    await this.redisClient.setex(refreshKey, refreshTtl, hashRefreshToken(refreshToken));
 
     return { accessToken, refreshToken };
   }
