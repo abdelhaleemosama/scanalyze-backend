@@ -20,6 +20,32 @@ import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 
+/**
+ * Parse a duration string like '15m', '12h', '7d', '900s', or a numeric
+ * literal in seconds into a number of seconds. Throws on unparseable input
+ * so a typo in JWT_ACCESS_EXPIRY can never silently fall back to 0.
+ */
+function parseDurationToSeconds(input: string | number | undefined): number {
+  if (input === undefined || input === null || input === '') {
+    throw new Error('Duration is required');
+  }
+  if (typeof input === 'number') {
+    if (!Number.isFinite(input) || input <= 0) throw new Error(`Invalid duration: ${input}`);
+    return Math.floor(input);
+  }
+  const m = input.trim().match(/^(\d+)\s*([smhd])?$/i);
+  if (!m) throw new Error(`Invalid duration format: ${input}`);
+  const n = Number.parseInt(m[1], 10);
+  const unit = (m[2] || 's').toLowerCase();
+  switch (unit) {
+    case 's': return n;
+    case 'm': return n * 60;
+    case 'h': return n * 60 * 60;
+    case 'd': return n * 60 * 60 * 24;
+    default: throw new Error(`Unknown duration unit: ${unit}`);
+  }
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -107,10 +133,15 @@ export class AuthService {
   }
 
   async logout(userId: string, jti: string) {
-    const sessionKey = `session:${userId}:${jti}`;
-    const refreshKey = `refresh:${userId}`;
-    await this.redisClient.del(sessionKey, refreshKey);
+    await this.revokeSession(userId, jti);
     return { message: 'Logged out successfully' };
+  }
+
+  private async revokeSession(userId: string, jti: string): Promise<void> {
+    await this.redisClient.del(
+      `session:${userId}:${jti}`,
+      `refresh:${userId}:${jti}`,
+    );
   }
 
   async getCurrentUserProfile(userId: string) {
@@ -138,7 +169,7 @@ export class AuthService {
   }
 
   async refreshToken(dto: RefreshTokenDto) {
-    let payload: { sub: string };
+    let payload: { sub: string; jti: string };
     try {
       payload = this.jwtService.verify(dto.refreshToken, {
         secret: this.configService.get('jwt.refreshSecret'),
@@ -154,10 +185,18 @@ export class AuthService {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
 
-    const refreshKey = `refresh:${payload.sub}`;
+    if (!payload.jti) {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    const refreshKey = `refresh:${payload.sub}:${payload.jti}`;
     const storedToken = await this.redisClient.get(refreshKey);
 
     if (!storedToken) {
+      // No matching record — either the token already rotated, the session
+      // was logged out, or someone is replaying a stale token. Treat as a
+      // potential reuse and refuse without further detail.
+      this.logger.warn(`Refresh token reuse or stale for user ${payload.sub}`);
       throw new UnauthorizedException('Invalid refresh token');
     }
 
@@ -177,6 +216,11 @@ export class AuthService {
     }
 
     const tokens = await this.generateTokens(user);
+
+    // Rotation: now that the new pair is issued, invalidate the previous
+    // jti's session and refresh record. The old access token (carrying the
+    // old jti) will fail JwtStrategy's session lookup on its next use.
+    await this.revokeSession(payload.sub, payload.jti);
 
     return {
       accessToken: tokens.accessToken,
@@ -239,6 +283,13 @@ export class AuthService {
       },
     );
 
+    const sessionTtl = parseDurationToSeconds(
+      this.configService.get('jwt.accessExpiry'),
+    );
+    const refreshTtl = parseDurationToSeconds(
+      this.configService.get('jwt.refreshExpiry'),
+    );
+
     const sessionKey = `session:${user.user_id}:${jti}`;
     const sessionData = {
       userId: user.user_id,
@@ -246,11 +297,15 @@ export class AuthService {
       isActive: true,
     };
 
-    await this.redisClient.setex(sessionKey, 900, JSON.stringify(sessionData));
+    // Session TTL deliberately mirrors the access-token TTL so the JWT can
+    // never outlive its server-side session anchor. Refresh records are
+    // keyed by jti so multiple devices coexist and a rotated jti can be
+    // revoked individually.
+    await this.redisClient.setex(sessionKey, sessionTtl, JSON.stringify(sessionData));
 
-    const refreshKey = `refresh:${user.user_id}`;
+    const refreshKey = `refresh:${user.user_id}:${jti}`;
     const hashedRefreshToken = await bcrypt.hash(refreshToken, 10);
-    await this.redisClient.setex(refreshKey, 7 * 24 * 60 * 60, hashedRefreshToken);
+    await this.redisClient.setex(refreshKey, refreshTtl, hashedRefreshToken);
 
     return { accessToken, refreshToken };
   }
