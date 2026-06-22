@@ -20,6 +20,7 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleEnum } from '../../common/enums/role.enum';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
+import { AuditRead } from '../../common/decorators/audit-read.decorator';
 
 @ApiTags('patients')
 @Controller('patients')
@@ -47,6 +48,7 @@ export class PatientsController {
 
   @Get(':id')
   @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR)
+  @AuditRead('patient')
   @ApiOperation({ summary: 'Get patient by ID' })
   @ApiResponse({ status: 200, description: 'Patient retrieved successfully' })
   @ApiResponse({ status: 404, description: 'Patient not found' })

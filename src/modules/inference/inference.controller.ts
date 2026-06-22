@@ -20,6 +20,7 @@ import { InferenceCallbackGuard } from '../../common/guards/inference-callback.g
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleEnum } from '../../common/enums/role.enum';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
+import { AuditRead } from '../../common/decorators/audit-read.decorator';
 import { CurrentUser, CurrentUserPayload } from '../../common/decorators/current-user.decorator';
 import { VisualizationTypeEnum } from '../../common/enums/visualization-type.enum';
 
@@ -77,6 +78,7 @@ export class InferenceController {
   @Get('results/:diagnosisId')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR, RoleEnum.AI_ENGINEER)
+  @AuditRead('ai_diagnosis')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get single diagnosis with visualizations' })
   @ApiResponse({ status: 200, description: 'Diagnosis retrieved successfully' })

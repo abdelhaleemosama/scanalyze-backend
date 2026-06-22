@@ -22,6 +22,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleEnum } from '../../common/enums/role.enum';
 import { CurrentUser, CurrentUserPayload } from '../../common/decorators/current-user.decorator';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
+import { AuditRead } from '../../common/decorators/audit-read.decorator';
 
 @ApiTags('cases')
 @Controller('cases')
@@ -49,6 +50,7 @@ export class CasesController {
 
   @Get(':id')
   @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR, RoleEnum.AI_ENGINEER)
+  @AuditRead('case')
   @ApiOperation({ summary: 'Get case by ID' })
   @ApiResponse({ status: 200, description: 'Case retrieved successfully' })
   @ApiResponse({ status: 404, description: 'Case not found' })
@@ -58,6 +60,7 @@ export class CasesController {
 
   @Get(':id/details')
   @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR, RoleEnum.AI_ENGINEER)
+  @AuditRead('case')
   @ApiOperation({ summary: 'Get case with all related data (patient, doctor, scans, diagnoses)' })
   @ApiResponse({ status: 200, description: 'Case details retrieved successfully' })
   @ApiResponse({ status: 404, description: 'Case not found' })

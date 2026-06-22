@@ -7,6 +7,7 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleEnum } from '../../common/enums/role.enum';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
+import { AuditRead } from '../../common/decorators/audit-read.decorator';
 
 @ApiTags('scans')
 @Controller('scans')
@@ -43,6 +44,7 @@ export class ScansController {
 
   @Get(':id')
   @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR, RoleEnum.AI_ENGINEER)
+  @AuditRead('scan')
   @ApiOperation({ summary: 'Get scan by ID' })
   @ApiResponse({ status: 200, description: 'Scan retrieved successfully' })
   @ApiResponse({ status: 404, description: 'Scan not found' })
@@ -52,6 +54,7 @@ export class ScansController {
 
   @Get(':id/link')
   @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR, RoleEnum.AI_ENGINEER)
+  @AuditRead('scan')
   @ApiOperation({ summary: 'Get S3 pre-signed download URL for scan' })
   @ApiResponse({ status: 200, description: 'Download link generated successfully' })
   async getDownloadLink(@Param('id') id: string) {
