@@ -14,6 +14,7 @@ import { v4 as uuidv4 } from 'uuid';
 import Redis from 'ioredis';
 import { User } from '../users/entities/user.entity';
 import { Role } from '../users/entities/role.entity';
+import { RoleEnum } from '../../common/enums/role.enum';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
@@ -40,12 +41,15 @@ export class AuthService {
       throw new ConflictException('Username or email already exists');
     }
 
-    const role = await this.roleRepository.findOne({
-      where: { role_id: dto.role_id },
+    // Public self-registration is always assigned the default doctor role.
+    // Privileged roles (admin, ai_engineer) must be granted by an admin via
+    // POST /users/:id/role. Never trust a client-supplied role_id here.
+    const defaultRole = await this.roleRepository.findOne({
+      where: { role_name: RoleEnum.DOCTOR },
     });
 
-    if (!role) {
-      throw new BadRequestException('Invalid role ID');
+    if (!defaultRole) {
+      throw new BadRequestException('Default role is not configured');
     }
 
     const hashedPassword = await bcrypt.hash(dto.password, 12);
@@ -54,7 +58,7 @@ export class AuthService {
       username: dto.username,
       email: dto.email,
       password_hash: hashedPassword,
-      role_id: dto.role_id,
+      role_id: defaultRole.role_id,
       is_active: true,
     });
 
