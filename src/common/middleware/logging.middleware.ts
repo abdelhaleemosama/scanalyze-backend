@@ -1,5 +1,6 @@
 import { Injectable, NestMiddleware, Logger } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
+import { randomUUID } from 'crypto';
 
 @Injectable()
 export class LoggingMiddleware implements NestMiddleware {
@@ -8,6 +9,14 @@ export class LoggingMiddleware implements NestMiddleware {
   use(req: Request, res: Response, next: NextFunction): void {
     const { method, originalUrl } = req;
     let errorMessage: string | undefined;
+
+    const incoming = req.headers['x-correlation-id'];
+    const correlationId =
+      typeof incoming === 'string' && incoming.length > 0 && incoming.length <= 128
+        ? incoming
+        : randomUUID();
+    (req as Request & { correlationId?: string }).correlationId = correlationId;
+    res.setHeader('X-Correlation-Id', correlationId);
 
     const captureErrorMessage = (payload: unknown) => {
       if (res.statusCode < 400) {

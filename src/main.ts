@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { CustomValidationPipe } from './common/pipes/validation.pipe';
+import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 
 declare const module: any;
 
@@ -22,6 +23,7 @@ async function bootstrap() {
   app.enableShutdownHooks();
 
   app.useGlobalPipes(new CustomValidationPipe());
+  app.useGlobalFilters(new HttpExceptionFilter());
 
   const allowedOrigins = parseAllowedOrigins();
   app.enableCors({
