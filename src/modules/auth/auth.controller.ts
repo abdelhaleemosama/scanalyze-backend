@@ -112,6 +112,9 @@ export class AuthController {
   @Get('me')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
+  // Override the class-level 'auth' throttler: /me is called on every page
+  // load and is read-only, so the strict brute-force limit is inappropriate.
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
   @ApiOperation({ summary: 'Get the current authenticated user profile' })
   @ApiResponse({ status: 200, description: 'Current user profile retrieved successfully' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })

@@ -67,7 +67,7 @@ import { LoggingModule } from './common/logging';
     // NOTE: in-memory storage caps requests per process; behind multiple
     // replicas, swap in a Redis-backed ThrottlerStorage.
     ThrottlerModule.forRoot([
-      { name: 'default', ttl: 60_000, limit: 120 },
+      { name: 'default', ttl: 60_000, limit: 300 },
       { name: 'auth', ttl: 60_000, limit: 10 },
       { name: 'callback', ttl: 60_000, limit: 600 },
     ]),

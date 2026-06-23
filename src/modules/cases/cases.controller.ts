@@ -31,6 +31,14 @@ import { AuditRead } from '../../common/decorators/audit-read.decorator';
 export class CasesController {
   constructor(private readonly casesService: CasesService) {}
 
+  @Get('counts')
+  @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR, RoleEnum.AI_ENGINEER)
+  @ApiOperation({ summary: 'Get case counts grouped by status (single query)' })
+  @ApiResponse({ status: 200, description: 'Status counts returned' })
+  async getStatusCounts(@CurrentUser() user: CurrentUserPayload) {
+    return this.casesService.getStatusCounts(user);
+  }
+
   @Get()
   @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR, RoleEnum.AI_ENGINEER)
   @ApiOperation({ summary: 'Get all cases (filtered and paginated)' })

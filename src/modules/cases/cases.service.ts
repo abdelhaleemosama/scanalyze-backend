@@ -92,6 +92,28 @@ export class CasesService {
     return createPaginatedResult(data, total, page, limit);
   }
 
+  async getStatusCounts(user: CurrentUserPayload): Promise<Record<string, number>> {
+    const query = this.caseRepository
+      .createQueryBuilder('case')
+      .select('caseStatus.status_name', 'status')
+      .addSelect('COUNT(case.case_id)', 'count')
+      .leftJoin('case.caseStatus', 'caseStatus')
+      .groupBy('caseStatus.status_name');
+
+    // Doctors only see their own cases
+    if (user.role === RoleEnum.DOCTOR) {
+      query.where('case.assigned_doctor_id = :doctorId', { doctorId: user.sub });
+    }
+
+    const rows: { status: string; count: string }[] = await query.getRawMany();
+
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+      counts[row.status] = Number(row.count);
+    }
+    return counts;
+  }
+
   async findOne(id: string, user: CurrentUserPayload) {
     const caseRecord = await this.caseRepository.findOne({
       where: { case_id: id },
