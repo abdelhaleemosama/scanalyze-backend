@@ -32,7 +32,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    init: true
+    # No `init: true` — the Dockerfile already runs tini as ENTRYPOINT so a
+    # second docker init would push our tini off PID 1 (loses subreaper).
     stop_grace_period: 45s
     read_only: true
     tmpfs:
@@ -76,9 +77,17 @@ services:
       REDIS_PORT: "6379"
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
 
-      # RabbitMQ — CloudAMQP
+      # RabbitMQ — CloudAMQP. Even when CLOUDAMQP_URL is set, the
+      # RabbitMQConfigFactory still asserts the individual fields are
+      # present (it parses them out of the URL into the same values), so
+      # the broken-out vars must be passed too.
       ENABLE_RABBITMQ: "true"
       CLOUDAMQP_URL: ${CLOUDAMQP_URL:?CLOUDAMQP_URL is required}
+      RABBITMQ_HOST: ${RABBITMQ_HOST}
+      RABBITMQ_PORT: ${RABBITMQ_PORT:-5671}
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is required (CloudAMQP user password)}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST}
       RABBITMQ_USE_TLS: "true"
       RABBITMQ_QUEUE_INFERENCE: ${RABBITMQ_QUEUE_INFERENCE:-inference.jobs}
       RABBITMQ_QUEUE_INFERENCE_DLQ: ${RABBITMQ_QUEUE_INFERENCE_DLQ:-inference.jobs.dlq}
@@ -115,9 +124,11 @@ services:
         REACT_APP_API_BASE_URL: ${REACT_APP_API_BASE_URL:-/api}
     init: true
     read_only: true
+    # tmpfs owned by the nginx user (uid/gid 101 in nginx:alpine) so the
+    # non-root master can write client_temp/, proxy_temp/, etc.
     tmpfs:
-      - /var/cache/nginx:size=32m
-      - /var/run:size=4m
+      - /var/cache/nginx:size=32m,uid=101,gid=101
+      - /var/run:size=4m,uid=101,gid=101
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -264,14 +275,13 @@ services:
       - "256mb"
       - --maxmemory-policy
       - allkeys-lru
-      - --rename-command
-      - FLUSHALL ""
-      - --rename-command
-      - FLUSHDB ""
-      - --rename-command
-      - KEYS ""
-      - --rename-command
-      - CONFIG ""
+      # NOTE: dangerous-command renames (FLUSHALL/FLUSHDB/KEYS/CONFIG) can't
+      # be passed via CLI args — Redis mangles the empty-string newname. In
+      # production mount a redis.conf with these lines instead:
+      #   rename-command FLUSHALL ""
+      #   rename-command FLUSHDB ""
+      #   rename-command KEYS ""
+      #   rename-command CONFIG ""
     read_only: true
     tmpfs:
       - /tmp:size=8m
@@ -279,6 +289,15 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # Redis Alpine's entrypoint uses setpriv to drop to the 'redis' user
+    # and chown's /data on first boot. cap_drop:[ALL] strips both, so add
+    # back the minimum needed: SETUID/SETGID for setpriv, CHOWN +
+    # DAC_OVERRIDE for the one-time /data ownership fixup.
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETUID
+      - SETGID
     volumes:
       - redis_data:/data
     healthcheck:
@@ -301,7 +320,15 @@ services:
     cap_drop:
       - ALL
     cap_add:
+      # NET_BIND_SERVICE -> bind to port 80
+      # CHOWN/DAC_OVERRIDE -> nginx master chown's cache subdirs to the
+      # 'nginx' user before forking workers
+      # SETUID/SETGID -> required by the master to drop workers to nginx
       - NET_BIND_SERVICE
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETUID
+      - SETGID
     volumes:
       - ./infra/reverse-proxy/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./infra/reverse-proxy/snippets:/etc/nginx/snippets:ro

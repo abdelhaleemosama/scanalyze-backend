@@ -1,7 +1,11 @@
 # syntax=docker/dockerfile:1.7
 
 # ---------- base ---------- #
-ARG NODE_VERSION=20.18.1
+# Node 22 LTS — first LTS with a stable global WebSocket, which the
+# @neondatabase/serverless driver relies on when no `ws` polyfill is
+# installed. Node 20 does not expose globalThis.WebSocket so the Neon
+# WebSocket handshake fails inside the container.
+ARG NODE_VERSION=22.12.0
 FROM node:${NODE_VERSION}-bookworm-slim AS base
 ENV NODE_ENV=production \
     NPM_CONFIG_FUND=false \
