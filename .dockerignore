@@ -37,6 +37,10 @@ docker-compose*.yml
 Dockerfile
 .dockerignore
 
+# Orchestration files that live in this dir but do not belong inside the
+# backend image (consumed by the reverse proxy and by compose itself).
+infra/
+
 # Anything that looks like a credential blob
 *-credentials.json
 *service-account*.json

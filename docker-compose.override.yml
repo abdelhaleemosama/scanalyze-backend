@@ -1,0 +1,37 @@
+# Dev-only conveniences. Production environments should explicitly skip this
+# file:
+#   docker compose -f docker-compose.yml up -d
+# `docker compose up` without -f auto-loads this override on top.
+
+services:
+  backend:
+    read_only: false
+    environment:
+      NODE_ENV: development
+      LOG_LEVEL: debug
+      ALLOWED_ORIGINS: http://localhost:5173,http://localhost:3001,http://localhost
+      INFERENCE_CALLBACK_ALLOW_LEGACY_KEY: "true"
+    ports:
+      - "3000:3000"
+
+  web:
+    read_only: false
+
+  ai-worker:
+    environment:
+      LOG_LEVEL: DEBUG
+    # Drop the GPU reservation in dev so the stack still comes up on hosts
+    # without an NVIDIA runtime.
+    deploy:
+      resources:
+        reservations: {}
+        limits:
+          memory: 8g
+
+  ai-api:
+    environment:
+      LOG_LEVEL: DEBUG
+
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"
