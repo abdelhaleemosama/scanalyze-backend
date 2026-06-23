@@ -6,14 +6,22 @@ import {
 } from '@nestjs/common';
 import { Request } from 'express';
 import { timingSafeEqual } from 'crypto';
-import { CSRF_COOKIE } from '../../modules/auth/cookies';
+import { ACCESS_COOKIE, CSRF_COOKIE } from '../../modules/auth/cookies';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
- * Double-submit-cookie CSRF defense. Enforced ONLY on requests that were
- * authenticated via the access_token cookie; bearer-token requests don't
- * need it because browsers won't auto-send a bearer header cross-site.
+ * Double-submit-cookie CSRF defense. Enforced on any unsafe-method request
+ * that presents the access_token cookie. Bearer-token requests are skipped
+ * because browsers won't auto-send a bearer header cross-site.
+ *
+ * NOTE: this is a GLOBAL APP_GUARD and runs BEFORE any route-level
+ * JwtAuthGuard. We therefore can't rely on a downstream guard tagging the
+ * request (e.g. req.authVia) — instead we look at the request itself to
+ * decide if cookie auth was used, which is exactly what a CSRF attacker
+ * would exploit. Presence of the access_token cookie is sufficient evidence
+ * that the browser will attach session credentials, so we must demand the
+ * CSRF token regardless of whether the JWT itself eventually validates.
  *
  * Clients must echo the csrf_token cookie back in the X-CSRF-Token header
  * on every unsafe method (POST/PUT/PATCH/DELETE).
@@ -23,13 +31,16 @@ export class CsrfGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
     const req = context.switchToHttp().getRequest<Request & {
       cookies?: Record<string, string>;
-      authVia?: 'cookie' | 'bearer';
     }>();
 
     if (SAFE_METHODS.has(req.method.toUpperCase())) return true;
-    // Only cookie-authenticated requests need CSRF protection. Bearer tokens
-    // aren't auto-sent by the browser on cross-site requests.
-    if (req.authVia !== 'cookie') return true;
+
+    const accessCookie = req.cookies?.[ACCESS_COOKIE];
+    if (!accessCookie) {
+      // No cookie session attached; either bearer-authenticated or
+      // unauthenticated. Either way, CSRF isn't the relevant defense.
+      return true;
+    }
 
     const cookieToken = req.cookies?.[CSRF_COOKIE];
     const headerTokenRaw = req.headers['x-csrf-token'];
