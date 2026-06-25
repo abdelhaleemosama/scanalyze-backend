@@ -11,18 +11,25 @@
  */
 
 import { Module, forwardRef } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { RabbitMQModule } from '@golevelup/nestjs-rabbitmq';
 import { RabbitMQConfigFactory, RABBITMQ_CONFIG } from './rabbitmq.config';
 import { RabbitMQPublisherService } from './services/rabbitmq-publisher.service';
 import { DLQAdminService } from './services/dlq-admin.service';
 import { PrometheusMetricsService } from './services/prometheus-metrics.service';
+import { ConsumerShutdownService } from './services/consumer-shutdown.service';
 import { CallbackRetryConsumer } from './consumers/callback-retry.consumer';
-import { ScanIngestionConsumer } from './consumers/scan-ingestion.consumer';
+import { ClinicScanIngestionConsumer } from './consumers/clinic-scan-ingestion.consumer';
 import { DLQAdminController } from './controllers/dlq-admin.controller';
 import { MetricsController } from './controllers/metrics.controller';
 import { InferenceModule } from '../inference/inference.module';
-import { ScanQueueModule } from '../scan-queue/scan-queue.module';
 import { LoggingModule } from '../../common/logging';
+import { StorageModule } from '../storage/storage.module';
+import { Patient } from '../patients/entities/patient.entity';
+import { Case } from '../cases/entities/case.entity';
+import { Status } from '../cases/entities/status.entity';
+import { CaseStatusHistory } from '../cases/entities/case-status-history.entity';
+import { Scan } from '../scans/entities/scan.entity';
 
 @Module({
   imports: [
@@ -32,8 +39,8 @@ import { LoggingModule } from '../../common/logging';
 
         return {
           ...baseConfig,
-          // Requirement 2.1: Declare topic exchange "scanalyze.inference" with durable=true
-          // Requirement 2.2: Declare topic exchange "scanalyze.scan-ingestion" with durable=true
+          //  Declare topic exchange "scanalyze.inference" with durable=true
+          //  Declare topic exchange "scanalyze.scan-ingestion" with durable=true
           exchanges: [
             {
               name: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
@@ -50,10 +57,10 @@ import { LoggingModule } from '../../common/logging';
               },
             },
           ],
-          // Requirement 2.3-2.6: Declare queues with appropriate configurations
+          // Declare queues with appropriate configurations
           queues: [
-            // Requirement 2.3: Queue "inference.jobs" with durable=true, x-max-priority=10, x-message-ttl=3600000
-            // Requirement 2.9: Configure dead letter exchange and routing key
+            // Queue "inference.jobs" with durable=true, x-max-priority=10, x-message-ttl=3600000
+            // Configure dead letter exchange and routing key
             {
               name: RABBITMQ_CONFIG.INFERENCE_QUEUE,
               exchange: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
@@ -68,7 +75,7 @@ import { LoggingModule } from '../../common/logging';
                 },
               },
             },
-            // Requirement 2.4: Queue "inference.jobs.dlq" with durable=true
+            // Queue "inference.jobs.dlq" with durable=true
             {
               name: RABBITMQ_CONFIG.INFERENCE_DLQ,
               exchange: RABBITMQ_CONFIG.INFERENCE_EXCHANGE,
@@ -77,7 +84,7 @@ import { LoggingModule } from '../../common/logging';
                 durable: true,
               },
             },
-            // Requirement 2.5: Queue "scan-ingestion.jobs" with durable=true
+            // Queue "scan-ingestion.jobs" with durable=true
             {
               name: RABBITMQ_CONFIG.SCAN_INGESTION_QUEUE,
               exchange: RABBITMQ_CONFIG.SCAN_INGESTION_EXCHANGE,
@@ -91,7 +98,7 @@ import { LoggingModule } from '../../common/logging';
                 },
               },
             },
-            // Requirement 2.6: Queue "scan-ingestion.jobs.dlq" with durable=true
+            // Queue "scan-ingestion.jobs.dlq" with durable=true
             {
               name: RABBITMQ_CONFIG.SCAN_INGESTION_DLQ,
               exchange: RABBITMQ_CONFIG.SCAN_INGESTION_EXCHANGE,
@@ -112,17 +119,29 @@ import { LoggingModule } from '../../common/logging';
         };
       },
     }),
+    TypeOrmModule.forFeature([Patient, Case, Status, CaseStatusHistory, Scan]),
     // Import InferenceModule to access InferenceService for callback processing
     // Using forwardRef to avoid circular dependency since InferenceModule may import RabbitmqModule
     forwardRef(() => InferenceModule),
-    // Import ScanQueueModule to access DicomProcessorService for scan ingestion consumer
-    // Using forwardRef to avoid circular dependency since ScanQueueModule imports RabbitmqModule
-    forwardRef(() => ScanQueueModule),
+    StorageModule,
     // Import LoggingModule for structured logging
     LoggingModule,
   ],
   controllers: [DLQAdminController, MetricsController],
-  providers: [RabbitMQPublisherService, DLQAdminService, PrometheusMetricsService, CallbackRetryConsumer, ScanIngestionConsumer],
-  exports: [RabbitMQModule, RabbitMQPublisherService, DLQAdminService, PrometheusMetricsService],
+  providers: [
+    RabbitMQPublisherService,
+    DLQAdminService,
+    PrometheusMetricsService,
+    ConsumerShutdownService,
+    CallbackRetryConsumer,
+    ClinicScanIngestionConsumer,
+  ],
+  exports: [
+    RabbitMQModule,
+    RabbitMQPublisherService,
+    DLQAdminService,
+    PrometheusMetricsService,
+    ConsumerShutdownService,
+  ],
 })
-export class RabbitmqModule {}
+export class RabbitmqModule { }

@@ -1,0 +1,46 @@
+# VCS / IDE
+.git
+.gitignore
+.vscode
+.kiro
+.DS_Store
+
+# Build artefacts (re-generated in image)
+dist
+coverage
+node_modules
+
+# Tests we don't ship
+test
+**/*.spec.ts
+**/*.test.ts
+
+# Local-only state and secrets
+.env
+.env.*
+!.env.example
+*.local
+scripts
+
+# Postman / API collateral — frequently contains tokens
+*.postman_collection.json
+*.postman_environment.json
+
+# Misc
+CHANGES_SUMMARY.md
+RABBITMQ_MIGRATION_PLAN.txt
+rabbitmq-migration-prompt.txt
+README.md
+nginx.prod.conf
+setup-database.sh
+docker-compose*.yml
+Dockerfile
+.dockerignore
+
+# Orchestration files that live in this dir but do not belong inside the
+# backend image (consumed by the reverse proxy and by compose itself).
+infra/
+
+# Anything that looks like a credential blob
+*-credentials.json
+*service-account*.json

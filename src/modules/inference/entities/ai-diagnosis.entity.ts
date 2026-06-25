@@ -40,8 +40,20 @@ export class AiDiagnosis {
   @Column({ type: 'varchar', nullable: true })
   diagnosis_text!: string | null;
 
+  @Column({ type: 'text', nullable: true })
+  generated_report!: string | null;
+
   @Column({ type: 'boolean', default: true })
   is_primary!: boolean;
+
+  @Column({ type: 'varchar', nullable: true })
+  visualization_source_artifact_path!: string | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  visualization_source_metadata!: Record<string, unknown> | null;
+
+  @Column({ type: 'timestamp', nullable: true })
+  visualization_source_created_at!: Date | null;
 
   @CreateDateColumn({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
   inference_timestamp!: Date;

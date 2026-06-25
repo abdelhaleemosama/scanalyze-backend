@@ -1,10 +1,9 @@
 import { Module, MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { BullModule } from '@nestjs/bull';
-import { ExpressAdapter } from '@bull-board/express';
-import { BullBoardModule } from '@bull-board/nestjs';
-import { BullAdapter } from '@bull-board/api/bullAdapter';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { CsrfGuard } from './common/guards/csrf.guard';
 
 // Core Modules
 import { AuthModule } from './modules/auth/auth.module';
@@ -42,6 +41,11 @@ import { LoggingMiddleware } from './common/middleware/logging.middleware';
 import { LoggingModule } from './common/logging';
 
 @Module({
+  providers: [
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // Ordered after auth: CsrfGuard relies on req.authVia set by JwtStrategy.
+    { provide: APP_GUARD, useClass: CsrfGuard },
+  ],
   imports: [
     // Configuration
     ConfigModule.forRoot({
@@ -58,25 +62,15 @@ import { LoggingModule } from './common/logging';
       inject: [ConfigService],
     }),
 
-    // Bull Queue Configuration
-    BullModule.forRootAsync({
-      imports: [ConfigModule],
-      useFactory: (configService: ConfigService) => ({
-        redis: {
-          host: configService.get('REDIS_HOST', 'localhost'),
-          port: configService.get('REDIS_PORT', 6379),
-          password: configService.get('REDIS_PASSWORD'),
-          keyPrefix: 'queue:',
-        },
-      }),
-      inject: [ConfigService],
-    }),
-
-    // Bull Board for Queue Monitoring
-    BullBoardModule.forRoot({
-      route: '/admin/queues',
-      adapter: ExpressAdapter,
-    }),
+    // Rate limiting. Named throttlers let individual controllers opt into
+    // stricter or looser limits via @Throttle({ <name>: { limit, ttl } }).
+    // NOTE: in-memory storage caps requests per process; behind multiple
+    // replicas, swap in a Redis-backed ThrottlerStorage.
+    ThrottlerModule.forRoot([
+      { name: 'default', ttl: 60_000, limit: 300 },
+      { name: 'auth', ttl: 60_000, limit: 10 },
+      { name: 'callback', ttl: 60_000, limit: 600 },
+    ]),
 
     // Core Modules
     RedisModule,

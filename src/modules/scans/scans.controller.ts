@@ -2,11 +2,13 @@ import { Controller, Get, Post, Delete, Body, Param, UseGuards, UseInterceptors,
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { ScansService } from './scans.service';
 import { RegisterScanDto } from './dto/register-scan.dto';
+import { GetUploadUrlDto } from './dto/get-upload-url.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleEnum } from '../../common/enums/role.enum';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
+import { AuditRead } from '../../common/decorators/audit-read.decorator';
 
 @ApiTags('scans')
 @Controller('scans')
@@ -29,8 +31,8 @@ export class ScansController {
   @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR)
   @ApiOperation({ summary: 'Get S3 pre-signed upload URL for new scan' })
   @ApiResponse({ status: 200, description: 'Upload URL generated successfully' })
-  async getUploadUrl(@Body() body: { case_id: string; filename: string }) {
-    return this.scansService.getUploadUrl(body.case_id, body.filename);
+  async getUploadUrl(@Body() dto: GetUploadUrlDto) {
+    return this.scansService.getUploadUrl(dto.case_id, dto.filename);
   }
 
   @Get('case/:caseId')
@@ -43,6 +45,7 @@ export class ScansController {
 
   @Get(':id')
   @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR, RoleEnum.AI_ENGINEER)
+  @AuditRead('scan')
   @ApiOperation({ summary: 'Get scan by ID' })
   @ApiResponse({ status: 200, description: 'Scan retrieved successfully' })
   @ApiResponse({ status: 404, description: 'Scan not found' })
@@ -52,6 +55,7 @@ export class ScansController {
 
   @Get(':id/link')
   @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR, RoleEnum.AI_ENGINEER)
+  @AuditRead('scan')
   @ApiOperation({ summary: 'Get S3 pre-signed download URL for scan' })
   @ApiResponse({ status: 200, description: 'Download link generated successfully' })
   async getDownloadLink(@Param('id') id: string) {

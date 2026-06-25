@@ -76,6 +76,13 @@ export class CasesService {
       query.andWhere('case.created_at <= :toDate', { toDate: new Date(filters.toDate) });
     }
 
+    if (filters.search) {
+      query.andWhere(
+        '(CAST(case.case_id AS text) ILIKE :search OR CAST(case.patient_id AS text) ILIKE :search)',
+        { search: `%${filters.search}%` },
+      );
+    }
+
     const [data, total] = await query
       .skip((page - 1) * limit)
       .take(limit)
@@ -83,6 +90,28 @@ export class CasesService {
       .getManyAndCount();
 
     return createPaginatedResult(data, total, page, limit);
+  }
+
+  async getStatusCounts(user: CurrentUserPayload): Promise<Record<string, number>> {
+    const query = this.caseRepository
+      .createQueryBuilder('case')
+      .select('caseStatus.status_name', 'status')
+      .addSelect('COUNT(case.case_id)', 'count')
+      .leftJoin('case.caseStatus', 'caseStatus')
+      .groupBy('caseStatus.status_name');
+
+    // Doctors only see their own cases
+    if (user.role === RoleEnum.DOCTOR) {
+      query.where('case.assigned_doctor_id = :doctorId', { doctorId: user.sub });
+    }
+
+    const rows: { status: string; count: string }[] = await query.getRawMany();
+
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+      counts[row.status] = Number(row.count);
+    }
+    return counts;
   }
 
   async findOne(id: string, user: CurrentUserPayload) {
@@ -149,7 +178,19 @@ export class CasesService {
         .from('visualization', 'viz')
         .where('viz.diagnosis_id = :diagnosisId', { diagnosisId: diagnosis.diagnosis_id })
         .getMany();
-      diagnosis.visualizations = visualizations;
+      (diagnosis as any).visualizations = visualizations;
+
+      const sourceArtifactPath = (diagnosis as any).visualization_source_artifact_path;
+      (diagnosis as any).visualization_source = sourceArtifactPath
+        ? {
+            diagnosis_id: diagnosis.diagnosis_id,
+            case_id: diagnosis.case_id,
+            source_artifact_path: sourceArtifactPath,
+            metadata: (diagnosis as any).visualization_source_metadata || null,
+            created_at: (diagnosis as any).visualization_source_created_at || null,
+          }
+        : null;
+      (diagnosis as any).has_visualization_source = Boolean(sourceArtifactPath);
     }
 
     return {
@@ -189,6 +230,10 @@ export class CasesService {
   async update(id: string, dto: UpdateCaseDto, user: CurrentUserPayload) {
     const caseRecord = await this.findOne(id, user);
 
+    if (caseRecord.finalized_at) {
+      throw new ForbiddenException('Cannot modify a finalized case');
+    }
+
     if (dto.patient_id) caseRecord.patient_id = dto.patient_id;
     if (dto.specialty_id) caseRecord.specialty_id = dto.specialty_id;
     if (dto.assignment_type) caseRecord.assignment_type = dto.assignment_type;
@@ -203,6 +248,10 @@ export class CasesService {
 
     if (!caseRecord) {
       throw new NotFoundException('Case not found');
+    }
+
+    if (caseRecord.finalized_at) {
+      throw new ForbiddenException('Cannot assign a doctor to a finalized case');
     }
 
     caseRecord.assigned_doctor_id = doctorId;

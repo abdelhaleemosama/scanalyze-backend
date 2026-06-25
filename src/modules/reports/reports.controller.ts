@@ -8,6 +8,7 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleEnum } from '../../common/enums/role.enum';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
+import { AuditRead } from '../../common/decorators/audit-read.decorator';
 
 @ApiTags('reports')
 @Controller('reports')
@@ -35,6 +36,7 @@ export class ReportsController {
 
   @Get(':id')
   @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR)
+  @AuditRead('report')
   @ApiOperation({ summary: 'Get single report' })
   @ApiResponse({ status: 200, description: 'Report retrieved successfully' })
   async findOne(@Param('id') id: string) {

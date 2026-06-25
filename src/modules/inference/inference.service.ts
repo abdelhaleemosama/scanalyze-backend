@@ -8,6 +8,7 @@ import { ModelVersion } from './entities/model-version.entity';
 import { Scan } from '../scans/entities/scan.entity';
 import { Case } from '../cases/entities/case.entity';
 import { Status } from '../cases/entities/status.entity';
+import { CaseStatusHistory } from '../cases/entities/case-status-history.entity';
 import { StartInferenceDto } from './dto/start-inference.dto';
 import { InferenceCallbackDto } from './dto/inference-callback.dto';
 import { StorageService } from '../storage/storage.service';
@@ -15,6 +16,8 @@ import { InferenceClientService } from './inference-client.service';
 import { AnonymizationService } from './anonymization.service';
 import { InferenceQueueService } from '../inference-queue/inference-queue.service';
 import { CASE_STATUS_NAMES } from '../cases/constants/case-status.constants';
+import { ScanInputType, SourceMode } from '../rabbitmq/schemas/message.schema';
+import { VisualizationTypeEnum } from '../../common/enums/visualization-type.enum';
 
 @Injectable()
 export class InferenceService {
@@ -31,6 +34,8 @@ export class InferenceService {
     private caseRepository: Repository<Case>,
     @InjectRepository(Status)
     private statusRepository: Repository<Status>,
+    @InjectRepository(CaseStatusHistory)
+    private caseStatusHistoryRepository: Repository<CaseStatusHistory>,
     private storageService: StorageService,
     private inferenceClientService: InferenceClientService,
     private inferenceQueueService: InferenceQueueService,
@@ -38,6 +43,27 @@ export class InferenceService {
     @Inject('REDIS_CLIENT')
     private redisClient: Redis,
   ) {}
+
+  private async updateCaseStatus(caseId: string, statusName: string): Promise<Status | null> {
+    const status = await this.statusRepository.findOne({
+      where: { status_name: statusName },
+    });
+
+    if (!status) {
+      return null;
+    }
+
+    await this.caseRepository.update(caseId, {
+      case_status_id: status.status_id,
+    });
+
+    await this.caseStatusHistoryRepository.save({
+      case_id: caseId,
+      status_id: status.status_id,
+    });
+
+    return status;
+  }
 
   private async resolvePostInferenceStatus(caseId: string): Promise<Status | null> {
     const caseRecord = await this.caseRepository.findOne({
@@ -88,8 +114,20 @@ export class InferenceService {
 
     const anonymizedMetadata = this.anonymizationService.maskMetadata(caseMetadata);
     
-    // Generate S3 pre-signed URL (15 min expiry for queue processing)
-    const signedUrl = await this.storageService.getSignedDownloadUrl(scan.file_path, 900);
+    const preprocessingBypassed = dto.preprocessing_bypassed || false;
+    const inferenceFilePath = preprocessingBypassed && dto.preprocessed_path
+      ? dto.preprocessed_path
+      : scan.file_path;
+    const sourceMode = preprocessingBypassed ? SourceMode.PREPROCESSED : SourceMode.CLOUD;
+    const scanInputType = preprocessingBypassed
+      ? ScanInputType.PREPROCESSED
+      : inferenceFilePath.endsWith('/')
+        ? ScanInputType.S3_PREFIX
+        : ScanInputType.OBJECT_URL;
+
+    const signedUrl = scanInputType === ScanInputType.OBJECT_URL
+      ? await this.storageService.getSignedDownloadUrl(inferenceFilePath, 900)
+      : undefined;
 
     // Create diagnosis record
     const diagnosis = this.aiDiagnosisRepository.create({
@@ -108,6 +146,8 @@ export class InferenceService {
       scanId: scan.scan_id,
       caseId: scan.case_id,
       modelVersionId: modelVersion.model_version_id,
+      modelVersion: modelVersion.version_number,
+      modelArtifactPath: modelVersion.model_path,
       scanUrl: signedUrl,
       priority: dto.priority || 'normal',
       metadata: {
@@ -115,8 +155,22 @@ export class InferenceService {
         studyDate: scan.case.created_at.toISOString().split('T')[0],
         modality: 'CT',
         bodyPart: 'CHEST',
+        scanInputType,
       },
+      s3Key: scanInputType === ScanInputType.OBJECT_URL ? inferenceFilePath : undefined,
+      sourceMode,
+      scanInput: {
+        type: scanInputType,
+        scanUrl: signedUrl,
+        s3Bucket: process.env.S3_BUCKET || process.env.AWS_S3_BUCKET || 'scanalyze-scans',
+        s3Prefix: scanInputType === ScanInputType.S3_PREFIX ? inferenceFilePath : undefined,
+        preprocessedPath: scanInputType === ScanInputType.PREPROCESSED ? inferenceFilePath : undefined,
+        rawDicomPath: preprocessingBypassed ? scan.file_path : undefined,
+      },
+      preprocessingBypassed,
+      preprocessingVersion: dto.preprocessing_version,
       userId: dto.user_id || 'system',
+      visualizationType: dto.visualization_type,
     });
 
     const jobId = queueResult.jobId;
@@ -135,21 +189,106 @@ export class InferenceService {
     await this.redisClient.setex(`job:${jobId}`, 86400, JSON.stringify(jobData));
 
     // Update case status to ai_processing
-    const aiProcessingStatus = await this.statusRepository.findOne({
-      where: { status_name: CASE_STATUS_NAMES.AI_PROCESSING },
-    });
-
-    if (aiProcessingStatus) {
-      await this.caseRepository.update(scan.case_id, {
-        case_status_id: aiProcessingStatus.status_id,
-      });
-    }
+    await this.updateCaseStatus(scan.case_id, CASE_STATUS_NAMES.AI_PROCESSING);
 
     return {
       jobId,
       status: 'queued',
       diagnosis_id: diagnosis.diagnosis_id,
       message: 'Inference job queued successfully',
+    };
+  }
+
+  async requestVisualizationForDiagnosis(
+    diagnosisId: string,
+    visualizationType: VisualizationTypeEnum.HEATMAP | VisualizationTypeEnum.BOUNDING_BOX,
+    userId?: string,
+  ) {
+    if (![VisualizationTypeEnum.HEATMAP, VisualizationTypeEnum.BOUNDING_BOX].includes(visualizationType)) {
+      throw new BadRequestException('Unsupported visualization type');
+    }
+
+    const diagnosis = await this.aiDiagnosisRepository.findOne({
+      where: { diagnosis_id: diagnosisId },
+      relations: ['case', 'case.caseStatus'],
+    });
+
+    if (!diagnosis) {
+      throw new NotFoundException('Diagnosis not found');
+    }
+
+    const caseRecord = diagnosis.case;
+    const normalizedStatus = caseRecord.caseStatus?.status_name?.trim().toLowerCase();
+    if (
+      caseRecord.finalized_at ||
+      normalizedStatus === CASE_STATUS_NAMES.FINALIZED.toLowerCase() ||
+      normalizedStatus === CASE_STATUS_NAMES.ARCHIVED.toLowerCase()
+    ) {
+      throw new BadRequestException('Cannot request visualizations for finalized or archived cases');
+    }
+
+    const existingVisualization = await this.visualizationRepository.findOne({
+      where: {
+        diagnosis_id: diagnosisId,
+        type: visualizationType,
+      },
+    });
+
+    if (existingVisualization) {
+      throw new BadRequestException('Visualization type already exists for this diagnosis');
+    }
+
+    const requestKey = `diagnosis:${diagnosisId}:visualization-request:${visualizationType}`;
+    const existingRequest = await this.redisClient.get(requestKey);
+    if (existingRequest) {
+      throw new BadRequestException('Visualization type has already been requested for this diagnosis');
+    }
+
+    if (!diagnosis.visualization_source_artifact_path) {
+      throw new BadRequestException('On-demand visualization is available for new AI results only.');
+    }
+
+    const job = await this.inferenceQueueService.addVisualizationJob({
+      diagnosisId,
+      caseId: diagnosis.case_id,
+      visualizationType,
+      sourceArtifactPath: diagnosis.visualization_source_artifact_path,
+      priority: 'normal',
+      userId: userId || 'system',
+      metadata: {
+        sourceCreatedAt: diagnosis.visualization_source_created_at?.toISOString?.(),
+      },
+    });
+
+    const now = new Date().toISOString();
+    await this.redisClient.setex(
+      `job:${job.jobId}`,
+      86400,
+      JSON.stringify({
+        jobId: job.jobId,
+        caseId: diagnosis.case_id,
+        diagnosisId,
+        jobType: 'visualization',
+        status: 'queued',
+        visualizationType,
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
+
+    await this.redisClient.set(
+      requestKey,
+      JSON.stringify({
+        jobId: job.jobId,
+        requestedAt: new Date().toISOString(),
+      }),
+    );
+
+    return {
+      ...job,
+      diagnosis_id: diagnosisId,
+      case_id: diagnosis.case_id,
+      visualization_type: visualizationType,
     };
   }
 
@@ -203,32 +342,40 @@ export class InferenceService {
     }
 
     const jobData = JSON.parse(cachedJob);
+    const isVisualizationJob = jobData.jobType === 'visualization' || dto.jobType === 'visualization';
 
     if (dto.status === 'completed') {
+      if (isVisualizationJob) {
+        await this.saveVisualizationRows(jobData.diagnosisId, dto.visualizations || []);
+
+        jobData.status = 'completed';
+        jobData.updatedAt = new Date().toISOString();
+        await this.redisClient.setex(`job:${dto.jobId}`, 86400, JSON.stringify(jobData));
+
+        return { message: 'Visualization generated successfully' };
+      }
+
       await this.aiDiagnosisRepository.update(jobData.diagnosisId, {
         confidence_score: dto.confidence_score || 0,
         diagnosis_text: dto.diagnosis_text || 'No diagnosis provided',
         findings: dto.findings || 'No findings provided',
+        generated_report: dto.generated_report?.trim() || null,
       });
 
-      if (dto.visualizations && dto.visualizations.length > 0) {
-        for (const viz of dto.visualizations) {
-          const visualization = this.visualizationRepository.create({
-            diagnosis_id: jobData.diagnosisId,
-            type: viz.type as any,
-            coordinates_json: viz.coordinates_json || null,
-            file_path: viz.file_path,
-          });
-          await this.visualizationRepository.save(visualization);
-        }
+      await this.saveVisualizationRows(jobData.diagnosisId, dto.visualizations || []);
+
+      if (dto.visualization_source?.source_artifact_path) {
+        await this.aiDiagnosisRepository.update(jobData.diagnosisId, {
+          visualization_source_artifact_path: dto.visualization_source.source_artifact_path,
+          visualization_source_metadata: dto.visualization_source.metadata || null,
+          visualization_source_created_at: new Date(),
+        });
       }
 
       const status = await this.resolvePostInferenceStatus(jobData.caseId);
 
       if (status) {
-        await this.caseRepository.update(jobData.caseId, {
-          case_status_id: status.status_id,
-        });
+        await this.updateCaseStatus(jobData.caseId, status.status_name);
       }
 
       jobData.status = 'completed';
@@ -237,6 +384,15 @@ export class InferenceService {
 
       return { message: 'Inference completed successfully' };
     } else {
+      if (isVisualizationJob) {
+        jobData.status = 'failed';
+        jobData.error = dto.error_message || 'Unknown error';
+        jobData.updatedAt = new Date().toISOString();
+        await this.redisClient.setex(`job:${dto.jobId}`, 86400, JSON.stringify(jobData));
+
+        return { message: 'Visualization failed', error: dto.error_message };
+      }
+
       await this.aiDiagnosisRepository.update(jobData.diagnosisId, {
         diagnosis_text: 'Inference failed',
         findings: dto.error_message || 'Unknown error',
@@ -245,9 +401,7 @@ export class InferenceService {
       const postInferenceStatus = await this.resolvePostInferenceStatus(jobData.caseId);
 
       if (postInferenceStatus) {
-        await this.caseRepository.update(jobData.caseId, {
-          case_status_id: postInferenceStatus.status_id,
-        });
+        await this.updateCaseStatus(jobData.caseId, postInferenceStatus.status_name);
       }
 
       jobData.status = 'failed';
@@ -259,11 +413,13 @@ export class InferenceService {
   }
 
   async getResultsByCase(caseId: string) {
-    return this.aiDiagnosisRepository.find({
+    const diagnoses = await this.aiDiagnosisRepository.find({
       where: { case_id: caseId },
       relations: ['modelVersion'],
       order: { inference_timestamp: 'DESC' },
     });
+
+    return this.attachVisualizationSources(diagnoses);
   }
 
   async getResultById(diagnosisId: string) {
@@ -283,6 +439,54 @@ export class InferenceService {
     return {
       ...diagnosis,
       visualizations,
+      visualization_source: this.toVisualizationSource(diagnosis),
+      has_visualization_source: Boolean(diagnosis.visualization_source_artifact_path),
+    };
+  }
+
+  private async saveVisualizationRows(
+    diagnosisId: string,
+    visualizations: Array<{ type: string; coordinates_json?: Record<string, unknown>; file_path: string }>,
+  ) {
+    for (const viz of visualizations) {
+      const type = viz.type as VisualizationTypeEnum;
+      const existing = await this.visualizationRepository.findOne({
+        where: { diagnosis_id: diagnosisId, type },
+      });
+
+      if (existing) {
+        continue;
+      }
+
+      const visualization = this.visualizationRepository.create({
+        diagnosis_id: diagnosisId,
+        type,
+        coordinates_json: viz.coordinates_json || null,
+        file_path: viz.file_path,
+      });
+      await this.visualizationRepository.save(visualization);
+    }
+  }
+
+  private async attachVisualizationSources(diagnoses: AiDiagnosis[]) {
+    return diagnoses.map((diagnosis) => ({
+      ...diagnosis,
+      visualization_source: this.toVisualizationSource(diagnosis),
+      has_visualization_source: Boolean(diagnosis.visualization_source_artifact_path),
+    }));
+  }
+
+  private toVisualizationSource(diagnosis: AiDiagnosis) {
+    if (!diagnosis.visualization_source_artifact_path) {
+      return null;
+    }
+
+    return {
+      diagnosis_id: diagnosis.diagnosis_id,
+      case_id: diagnosis.case_id,
+      source_artifact_path: diagnosis.visualization_source_artifact_path,
+      metadata: diagnosis.visualization_source_metadata,
+      created_at: diagnosis.visualization_source_created_at,
     };
   }
 

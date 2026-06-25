@@ -7,28 +7,28 @@ import {
   Param,
   UseGuards,
   UseInterceptors,
-  Headers,
-  UnauthorizedException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiHeader } from '@nestjs/swagger';
-import { ConfigService } from '@nestjs/config';
+import { Throttle } from '@nestjs/throttler';
 import { InferenceService } from './inference.service';
 import { StartInferenceDto } from './dto/start-inference.dto';
 import { InferenceCallbackDto } from './dto/inference-callback.dto';
 import { CreateModelDto } from './dto/create-model.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { InferenceCallbackGuard } from '../../common/guards/inference-callback.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleEnum } from '../../common/enums/role.enum';
+import { SkipCsrf } from '../../common/decorators/skip-csrf.decorator';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
+import { AuditRead } from '../../common/decorators/audit-read.decorator';
+import { CurrentUser, CurrentUserPayload } from '../../common/decorators/current-user.decorator';
+import { VisualizationTypeEnum } from '../../common/enums/visualization-type.enum';
 
 @ApiTags('inference')
 @Controller('inference')
 export class InferenceController {
-  constructor(
-    private readonly inferenceService: InferenceService,
-    private configService: ConfigService,
-  ) {}
+  constructor(private readonly inferenceService: InferenceService) {}
 
   @Post('start')
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -52,20 +52,18 @@ export class InferenceController {
   }
 
   @Post('callback')
-  @ApiHeader({ name: 'x-inference-api-key', required: true })
+  @SkipCsrf()
+  @UseGuards(InferenceCallbackGuard)
+  @Throttle({ callback: { limit: 600, ttl: 60_000 } })
+  @ApiHeader({
+    name: 'X-Inference-Signature',
+    required: true,
+    description: 'HMAC-SHA256 over `${unixSeconds}.${rawBody}` as t=<sec>,v1=<hex>',
+  })
   @ApiOperation({ summary: 'AI service callback endpoint (internal use)' })
   @ApiResponse({ status: 200, description: 'Callback processed successfully' })
-  @ApiResponse({ status: 401, description: 'Invalid API key' })
-  async handleCallback(
-    @Headers('x-inference-api-key') apiKey: string,
-    @Body() dto: InferenceCallbackDto,
-  ) {
-    const expectedKey = this.configService.get<string>('INFERENCE_CALLBACK_SECRET');
-
-    if (!apiKey || apiKey !== expectedKey) {
-      throw new UnauthorizedException('Invalid API key');
-    }
-
+  @ApiResponse({ status: 401, description: 'Invalid or missing signature' })
+  async handleCallback(@Body() dto: InferenceCallbackDto) {
     return this.inferenceService.handleCallback(dto);
   }
 
@@ -82,11 +80,31 @@ export class InferenceController {
   @Get('results/:diagnosisId')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR, RoleEnum.AI_ENGINEER)
+  @AuditRead('ai_diagnosis')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get single diagnosis with visualizations' })
   @ApiResponse({ status: 200, description: 'Diagnosis retrieved successfully' })
   async getResultById(@Param('diagnosisId') diagnosisId: string) {
     return this.inferenceService.getResultById(diagnosisId);
+  }
+
+  @Post('results/:diagnosisId/visualizations')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseInterceptors(AuditInterceptor)
+  @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Request a missing visualization type for an existing diagnosis' })
+  @ApiResponse({ status: 201, description: 'Visualization request queued successfully' })
+  async requestVisualizationForDiagnosis(
+    @Param('diagnosisId') diagnosisId: string,
+    @Body() body: { visualization_type: VisualizationTypeEnum.HEATMAP | VisualizationTypeEnum.BOUNDING_BOX },
+    @CurrentUser() user: CurrentUserPayload,
+  ) {
+    return this.inferenceService.requestVisualizationForDiagnosis(
+      diagnosisId,
+      body.visualization_type,
+      user?.sub,
+    );
   }
 
   @Get('models')
@@ -176,22 +194,19 @@ export class InferenceController {
   }
 
   @Post('regenerate-url/:jobId')
-  @ApiHeader({ name: 'x-inference-api-key', required: true })
+  @UseGuards(InferenceCallbackGuard)
+  @Throttle({ callback: { limit: 600, ttl: 60_000 } })
+  @ApiHeader({
+    name: 'X-Inference-Signature',
+    required: true,
+    description: 'HMAC-SHA256 over `${unixSeconds}.${rawBody}` as t=<sec>,v1=<hex>',
+  })
   @ApiOperation({ summary: 'Regenerate S3 presigned URL for a job (AI Worker use)' })
   @ApiResponse({ status: 200, description: 'Presigned URL regenerated successfully' })
-  @ApiResponse({ status: 401, description: 'Invalid API key' })
+  @ApiResponse({ status: 401, description: 'Invalid or missing signature' })
   @ApiResponse({ status: 404, description: 'Job not found' })
   @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
-  async regeneratePresignedUrl(
-    @Headers('x-inference-api-key') apiKey: string,
-    @Param('jobId') jobId: string,
-  ) {
-    const expectedKey = this.configService.get<string>('INFERENCE_CALLBACK_SECRET');
-
-    if (!apiKey || apiKey !== expectedKey) {
-      throw new UnauthorizedException('Invalid API key');
-    }
-
+  async regeneratePresignedUrl(@Param('jobId') jobId: string) {
     return this.inferenceService.regeneratePresignedUrl(jobId);
   }
 }

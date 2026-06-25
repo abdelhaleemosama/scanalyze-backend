@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Scan } from './entities/scan.entity';
@@ -76,7 +77,7 @@ export class ScansService {
 
   async getUploadUrl(caseId: string, filename: string) {
     // Generate unique scan ID
-    const scanId = require('crypto').randomUUID();
+    const scanId = randomUUID();
     
     // Construct file path: scans/{caseId}/{scanId}/{filename}
     const filePath = `scans/${caseId}/${scanId}/${filename}`;

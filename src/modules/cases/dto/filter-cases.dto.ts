@@ -1,4 +1,5 @@
 import { IsOptional, IsUUID, IsString, IsEnum, IsDateString } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { PaginationDto } from '../../../common/pagination/pagination.dto';
 import { AssignmentTypeEnum } from '../../../common/enums/assignment-type.enum';
@@ -48,4 +49,10 @@ export class FilterCasesDto extends PaginationDto {
   @IsOptional()
   @IsDateString()
   toDate?: string;
+
+  @ApiPropertyOptional({ description: 'Search by case ID or patient ID (partial match)' })
+  @IsOptional()
+  @IsString()
+  @Transform(({ value }) => (typeof value === 'string' ? value.replace(/\x00/g, '') : value))
+  search?: string;
 }

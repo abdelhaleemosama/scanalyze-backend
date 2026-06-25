@@ -20,6 +20,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleEnum } from '../../common/enums/role.enum';
 import { CurrentUser, CurrentUserPayload } from '../../common/decorators/current-user.decorator';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
+import { SkipCsrf } from '../../common/decorators/skip-csrf.decorator';
 
 @ApiTags('collaboration')
 @Controller('collaboration')
@@ -40,6 +41,7 @@ export class CollaborationController {
   }
 
   @Post('view/:token/comment')
+  @SkipCsrf()
   @ApiOperation({ summary: 'Public: Submit a collaborator comment identified by name' })
   @ApiResponse({ status: 201, description: 'Comment submitted successfully' })
   @ApiResponse({ status: 403, description: 'Token has expired (8-hour TTL)' })

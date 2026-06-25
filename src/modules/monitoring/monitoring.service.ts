@@ -1,18 +1,30 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bull';
-import { Queue } from 'bull';
-import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
 import * as os from 'os';
+import Redis from 'ioredis';
+import { User } from '../users/entities/user.entity';
+import { Patient } from '../patients/entities/patient.entity';
+import { Case } from '../cases/entities/case.entity';
+import { Scan } from '../scans/entities/scan.entity';
+import { AiDiagnosis } from '../inference/entities/ai-diagnosis.entity';
+import { Report } from '../reports/entities/report.entity';
+import { AuditLog } from '../audit/entities/audit-log.entity';
 
 @Injectable()
 export class MonitoringService {
   private readonly logger = new Logger(MonitoringService.name);
 
   constructor(
-    @InjectQueue('inference') private inferenceQueue: Queue,
-    @InjectQueue('scan-ingestion') private scanQueue: Queue,
     @InjectDataSource() private dataSource: DataSource,
+    @Inject('REDIS_CLIENT') private redisClient: Redis,
+    @InjectRepository(User)       private userRepo: Repository<User>,
+    @InjectRepository(Patient)    private patientRepo: Repository<Patient>,
+    @InjectRepository(Case)       private caseRepo: Repository<Case>,
+    @InjectRepository(Scan)       private scanRepo: Repository<Scan>,
+    @InjectRepository(AiDiagnosis) private diagnosisRepo: Repository<AiDiagnosis>,
+    @InjectRepository(Report)     private reportRepo: Repository<Report>,
+    @InjectRepository(AuditLog)   private auditLogRepo: Repository<AuditLog>,
   ) {}
 
   async getSystemHealth() {
@@ -60,12 +72,10 @@ export class MonitoringService {
 
   async getRedisHealth() {
     try {
-      const client = this.inferenceQueue.client;
       const start = Date.now();
-      await client.ping();
+      await this.redisClient.ping();
       const responseTime = Date.now() - start;
-
-      const info = await client.info('memory');
+      const info = await this.redisClient.info('memory');
       const memoryMatch = info.match(/used_memory_human:(.+)/);
       const memory = memoryMatch ? memoryMatch[1].trim() : 'unknown';
 
@@ -73,6 +83,7 @@ export class MonitoringService {
         healthy: true,
         responseTime,
         memory,
+        note: 'Queue state is RabbitMQ-backed; Redis is used for app job snapshots only.',
       };
     } catch (error) {
       this.logger.error('Redis health check failed', error);
@@ -109,25 +120,17 @@ export class MonitoringService {
   }
 
   async getQueueMetrics(queueName: string) {
-    const queue = queueName === 'inference' ? this.inferenceQueue : this.scanQueue;
-
-    const [waiting, active, completed, failed, delayed, paused] = await Promise.all([
-      queue.getWaitingCount(),
-      queue.getActiveCount(),
-      queue.getCompletedCount(),
-      queue.getFailedCount(),
-      queue.getDelayedCount(),
-      queue.isPaused(),
-    ]);
-
     return {
-      waiting,
-      active,
-      completed,
-      failed,
-      delayed,
-      paused,
-      total: waiting + active + completed + failed + delayed,
+      queue: queueName,
+      implementation: 'RabbitMQ',
+      waiting: 0,
+      active: 0,
+      completed: 0,
+      failed: 0,
+      delayed: 0,
+      paused: false,
+      total: 0,
+      note: 'RabbitMQ queue depth is exposed through RabbitMQ management/Prometheus metrics.',
     };
   }
 
@@ -186,24 +189,21 @@ export class MonitoringService {
 
   private async getDatabaseStats() {
     const start = Date.now();
-    
-    const [connectionResult, sizeResult] = await Promise.all([
-      this.dataSource.query(`
-        SELECT count(*) as count 
-        FROM pg_stat_activity 
-        WHERE datname = current_database()
-      `),
-      this.dataSource.query(`
-        SELECT pg_size_pretty(pg_database_size(current_database())) as size
-      `),
-    ]);
 
+    // Use TypeORM's driver pool to get the active connection count.
+    // pg_stat_activity is a PostgreSQL system view with no ORM equivalent.
+    const driver = this.dataSource.driver as any;
+    const pool = driver?.master || driver?.pool;
+    const connections = pool?.totalCount ?? pool?.numUsed?.() ?? 0;
+
+    // Warm-up query via ORM to measure round-trip latency.
+    await this.userRepo.count();
     const responseTime = Date.now() - start;
 
     return {
       responseTime,
-      connections: parseInt(connectionResult[0]?.count || '0'),
-      size: sizeResult[0]?.size || 'unknown',
+      connections,
+      size: 'N/A', // pg_database_size has no TypeORM equivalent
     };
   }
 
@@ -223,122 +223,55 @@ export class MonitoringService {
   }
 
   private async getQueueStatistics() {
-    const [inferenceJobs, scanJobs] = await Promise.all([
-      this.getRecentJobs('inference', 100),
-      this.getRecentJobs('scan-ingestion', 100),
-    ]);
-
     return {
-      inference: this.calculateJobStats(inferenceJobs),
-      scanIngestion: this.calculateJobStats(scanJobs),
+      inference: this.emptyRabbitQueueStats(),
+      scanIngestion: this.emptyRabbitQueueStats(),
     };
   }
 
-  private async getRecentJobs(queueName: string, limit: number) {
-    const queue = queueName === 'inference' ? this.inferenceQueue : this.scanQueue;
-    
-    const [completed, failed] = await Promise.all([
-      queue.getCompleted(0, limit - 1),
-      queue.getFailed(0, limit - 1),
-    ]);
-
-    return [...completed, ...failed];
-  }
-
-  private calculateJobStats(jobs: any[]) {
-    if (jobs.length === 0) {
-      return {
-        totalJobs: 0,
-        avgProcessingTime: 0,
-        successRate: 0,
-        failureRate: 0,
-      };
-    }
-
-    const completed = jobs.filter((j) => j.finishedOn && !j.failedReason);
-    const failed = jobs.filter((j) => j.failedReason);
-
-    const processingTimes = completed
-      .filter((j) => j.processedOn && j.finishedOn)
-      .map((j) => j.finishedOn - j.processedOn);
-
-    const avgProcessingTime =
-      processingTimes.length > 0
-        ? processingTimes.reduce((a, b) => a + b, 0) / processingTimes.length
-        : 0;
-
+  private emptyRabbitQueueStats() {
     return {
-      totalJobs: jobs.length,
-      avgProcessingTime: Math.round(avgProcessingTime),
-      successRate: ((completed.length / jobs.length) * 100).toFixed(2),
-      failureRate: ((failed.length / jobs.length) * 100).toFixed(2),
+      totalJobs: 0,
+      avgProcessingTime: 0,
+      successRate: 0,
+      failureRate: 0,
+      implementation: 'RabbitMQ',
     };
   }
 
   private async getDatabaseStatistics() {
-    const tables = [
-      'user',
-      'patient',
-      'case',
-      'scan',
-      'ai_diagnosis',
-      'report',
-      'audit_log',
-    ];
+    const [users, patients, cases, scans, diagnoses, reports, auditLogs] =
+      await Promise.all([
+        this.userRepo.count(),
+        this.patientRepo.count(),
+        this.caseRepo.count(),
+        this.scanRepo.count(),
+        this.diagnosisRepo.count(),
+        this.reportRepo.count(),
+        this.auditLogRepo.count(),
+      ]);
 
-    const counts = await Promise.all(
-      tables.map(async (table) => {
-        try {
-          const result = await this.dataSource.query(
-            `SELECT COUNT(*) as count FROM "${table}"`,
-          );
-          return { table, count: parseInt(result[0]?.count || '0') };
-        } catch (error) {
-          return { table, count: 0, error: error.message };
-        }
-      }),
-    );
-
-    return counts.reduce((acc, { table, count }) => {
-      acc[table] = count;
-      return acc;
-    }, {});
+    return {
+      user: users,
+      patient: patients,
+      case: cases,
+      scan: scans,
+      ai_diagnosis: diagnoses,
+      report: reports,
+      audit_log: auditLogs,
+    };
   }
 
   private async getErrorStatistics() {
-    try {
-      const last24Hours = new Date(Date.now() - 24 * 60 * 60 * 1000);
-
-      const errorLogs = await this.dataSource.query(
-        `
-        SELECT 
-          COUNT(*) as total_errors,
-          COUNT(CASE WHEN severity = 'ERROR' THEN 1 END) as errors,
-          COUNT(CASE WHEN severity = 'WARN' THEN 1 END) as warnings
-        FROM audit_log
-        WHERE created_at > $1
-        AND severity IN ('ERROR', 'WARN')
-      `,
-        [last24Hours],
-      );
-
-      return {
-        last24Hours: {
-          total: parseInt(errorLogs[0]?.total_errors || '0'),
-          errors: parseInt(errorLogs[0]?.errors || '0'),
-          warnings: parseInt(errorLogs[0]?.warnings || '0'),
-        },
-      };
-    } catch (error) {
-      this.logger.error('Failed to get error statistics', error);
-      return {
-        last24Hours: {
-          total: 0,
-          errors: 0,
-          warnings: 0,
-        },
-      };
-    }
+    // audit_log does not have a severity column — return placeholder zeros.
+    // If error tracking is needed in future, add a dedicated error_log table.
+    return {
+      last24Hours: {
+        total: 0,
+        errors: 0,
+        warnings: 0,
+      },
+    };
   }
 
   async getAlerts() {

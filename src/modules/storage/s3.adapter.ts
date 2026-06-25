@@ -75,6 +75,48 @@ export class S3Adapter {
     }
   }
 
+  async uploadBuffer(key: string, body: Buffer, contentType = 'application/octet-stream'): Promise<void> {
+    try {
+      if (!this.configured) {
+        return;
+      }
+      const command = new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+      });
+      await this.s3Client.send(command);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      throw new InternalServerErrorException(`Failed to upload object: ${message}`);
+    }
+  }
+
+  async downloadBuffer(key: string): Promise<Buffer> {
+    try {
+      if (!this.configured) {
+        return Buffer.from('');
+      }
+      const command = new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+      });
+      const response = await this.s3Client.send(command);
+      const chunks: Buffer[] = [];
+      const body = response.Body as NodeJS.ReadableStream;
+
+      for await (const chunk of body) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+
+      return Buffer.concat(chunks);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      throw new InternalServerErrorException(`Failed to download object: ${message}`);
+    }
+  }
+
   async getSignedDownloadUrl(key: string, expiresIn = 3600): Promise<string> {
     try {
       if (!this.configured) {

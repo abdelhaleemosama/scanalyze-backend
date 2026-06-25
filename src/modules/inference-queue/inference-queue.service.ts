@@ -1,16 +1,16 @@
-import { Injectable, Logger, OnApplicationShutdown, Inject, Optional } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bull';
-import { Queue, Job } from 'bull';
+import { Injectable, Logger, Inject, Optional } from '@nestjs/common';
+import Redis from 'ioredis';
 import { v4 as uuidv4 } from 'uuid';
 import { RabbitMQPublisherService } from '../rabbitmq/services/rabbitmq-publisher.service';
 import { S3Adapter } from '../storage/s3.adapter';
 import { 
   createInferenceJobMessage, 
+  createVisualizationJobMessage,
   MessagePriority, 
   SourceMode,
-  JobMetadata 
+  JobMetadata,
+  ScanInput,
 } from '../rabbitmq/schemas/message.schema';
-import { RabbitMQConfigFactory } from '../rabbitmq/rabbitmq.config';
 import { StructuredLoggerService } from '../../common/logging';
 import { AdminService } from '../admin/admin.service';
 import { VisualizationTypeEnum } from '../../common/enums/visualization-type.enum';
@@ -20,6 +20,8 @@ export interface InferenceJobData {
   scanId: string;
   caseId: string;
   modelVersionId: string;
+  modelVersion?: string;
+  modelArtifactPath?: string;
   scanUrl: string;
   callbackUrl: string;
   priority: 'urgent' | 'normal' | 'low';
@@ -35,14 +37,14 @@ export interface InferenceJobData {
 }
 
 @Injectable()
-export class InferenceQueueService implements OnApplicationShutdown {
+export class InferenceQueueService {
   private readonly logger = new Logger(InferenceQueueService.name);
   private readonly structuredLogger: StructuredLoggerService;
 
   constructor(
-    @InjectQueue('inference') private inferenceQueue: Queue,
-    @Optional() @Inject(RabbitMQPublisherService) private rabbitMQPublisher: RabbitMQPublisherService,
+    @Inject(RabbitMQPublisherService) private rabbitMQPublisher: RabbitMQPublisherService,
     @Optional() @Inject(S3Adapter) private s3Adapter: S3Adapter,
+    @Inject('REDIS_CLIENT') private redisClient: Redis,
     private adminService: AdminService,
     structuredLoggerService: StructuredLoggerService,
   ) {
@@ -53,29 +55,32 @@ export class InferenceQueueService implements OnApplicationShutdown {
     scanId: string;
     caseId: string;
     modelVersionId: string;
-    scanUrl: string;
+    modelVersion?: string;
+    modelArtifactPath?: string;
+    scanUrl?: string;
     priority?: 'urgent' | 'normal' | 'low';
     metadata: any;
     userId: string;
     s3Key?: string; // Optional S3 key for regenerating presigned URLs
+    sourceMode?: SourceMode;
+    scanInput: ScanInput;
+    localPath?: string;
+    preprocessingBypassed?: boolean;
+    preprocessingVersion?: string;
+    visualizationType?: VisualizationTypeEnum;
   }): Promise<{ jobId: string; status: string }> {
     const jobId = uuidv4();
     const priority = data.priority || 'normal';
-    const { visualization_type: visualizationType } = await this.adminService.getVisualizationType();
-    
-    // Check if RabbitMQ is enabled via feature flag (REQ-18.3, REQ-18.4, REQ-18.5)
-    const useRabbitMQ = RabbitMQConfigFactory.isEnabled();
-    
-    // Log queue implementation type (REQ-18.8)
-    this.logger.log(
-      `Adding inference job ${jobId} using ${useRabbitMQ ? 'RabbitMQ' : 'Bull'} implementation`
-    );
+    const { visualization_type: configuredVisualizationType } = await this.adminService.getVisualizationType();
+    const visualizationType = data.visualizationType || configuredVisualizationType;
+
+    this.logger.log(`Adding inference job ${jobId} using RabbitMQ implementation`);
 
     // Log queue operation with structured logger (REQ-18.8)
     this.structuredLogger.logQueueOperation(
       'add_job',
-      useRabbitMQ ? 'inference.jobs' : 'inference',
-      useRabbitMQ ? 'RabbitMQ' : 'Bull',
+      'inference.jobs',
+      'RabbitMQ',
       {
         job_id: jobId,
         scan_id: data.scanId,
@@ -85,103 +90,173 @@ export class InferenceQueueService implements OnApplicationShutdown {
       },
     );
 
-    if (useRabbitMQ) {
-      // RabbitMQ implementation (REQ-3.5)
-      if (!this.rabbitMQPublisher) {
-        throw new Error('RabbitMQ publisher service is not available');
+    let scanUrl = data.scanUrl;
+    if (data.s3Key) {
+      try {
+        scanUrl = await this.s3Adapter.getSignedDownloadUrl(data.s3Key, 7200);
+        this.logger.log(`Generated S3 presigned URL for scan ${data.scanId} with 2-hour expiry`);
+      } catch (error) {
+        this.logger.error(`Failed to generate S3 presigned URL: ${error.message}`);
+        throw error;
       }
+    }
 
-      // Generate S3 presigned URL with 7200 seconds (2 hours) expiry (REQ-9.1, REQ-12.1)
-      let scanUrl = data.scanUrl;
-      if (data.s3Key) {
-        try {
-          scanUrl = await this.s3Adapter.getSignedDownloadUrl(data.s3Key, 7200);
-          this.logger.log(`Generated S3 presigned URL for scan ${data.scanId} with 2-hour expiry`);
-        } catch (error) {
-          this.logger.error(`Failed to generate S3 presigned URL: ${error.message}`);
-          throw error;
-        }
-      }
+    const messagePriority = this.mapPriorityToEnum(priority);
+    const sourceMode = data.sourceMode || SourceMode.CLOUD;
+    const callbackUrl = this.resolveCallbackUrl();
 
-      // Map priority to MessagePriority enum
-      const messagePriority = this.mapPriorityToEnum(priority);
+    const jobMetadata: JobMetadata = {
+      ...data.metadata,
+      visualizationType,
+      preprocessingBypassed: data.preprocessingBypassed || false,
+      preprocessingVersion: data.preprocessingVersion,
+      retryCount: 0,
+      maxRetries: 3,
+    };
 
-      // Add retryCount and maxRetries to metadata (REQ-8.1, REQ-8.2)
-      const jobMetadata: JobMetadata = {
-        ...data.metadata,
-        visualizationType,
+    const message = createInferenceJobMessage({
+      jobId,
+      scanId: data.scanId,
+      caseId: data.caseId,
+      modelVersionId: data.modelVersionId,
+      modelVersion: data.modelVersion,
+      modelArtifactPath: data.modelArtifactPath,
+      callbackUrl,
+      priority: messagePriority,
+      createdBy: data.userId,
+      metadata: jobMetadata,
+      visualizationType,
+      sourceMode,
+      scanInput: data.scanInput,
+      scanUrl,
+      localPath: data.localPath,
+      preprocessingBypassed: data.preprocessingBypassed || false,
+      preprocessingVersion: data.preprocessingVersion,
+    });
+
+    const result = await this.rabbitMQPublisher.publishInferenceJob(message, {
+      priority: messagePriority,
+      expiration: 7200000,
+    });
+
+    if (!result.success) {
+      this.logger.error(`Failed to publish inference job to RabbitMQ: ${result.error}`);
+      throw new Error(`Failed to queue inference job: ${result.error}`);
+    }
+
+    await this.redisClient.setex(
+      `queue:inference:${jobId}`,
+      86400,
+      JSON.stringify({
+        jobId,
+        status: 'queued',
+        implementation: 'RabbitMQ',
+        scanId: data.scanId,
+        caseId: data.caseId,
+        priority,
+        preprocessingBypassed: data.preprocessingBypassed || false,
+        createdAt: new Date().toISOString(),
+      }),
+    );
+
+    this.logger.log(
+      `Published inference job ${jobId} to RabbitMQ with priority ${priority}, ` +
+      `correlationId=${result.correlationId}`,
+    );
+
+    return {
+      jobId,
+      status: 'queued',
+    };
+  }
+
+  async addVisualizationJob(data: {
+    diagnosisId: string;
+    caseId: string;
+    visualizationType: VisualizationTypeEnum.HEATMAP | VisualizationTypeEnum.BOUNDING_BOX;
+    sourceArtifactPath: string;
+    priority?: 'urgent' | 'normal' | 'low';
+    userId: string;
+    metadata?: JobMetadata;
+  }): Promise<{ jobId: string; status: string }> {
+    const jobId = uuidv4();
+    const priority = data.priority || 'normal';
+    const messagePriority = this.mapPriorityToEnum(priority);
+    const callbackUrl = this.resolveCallbackUrl();
+
+    this.logger.log(
+      `Adding visualization-only job ${jobId} for diagnosis ${data.diagnosisId} using RabbitMQ implementation`,
+    );
+
+    this.structuredLogger.logQueueOperation(
+      'add_job',
+      'inference.jobs',
+      'RabbitMQ',
+      {
+        job_id: jobId,
+        case_id: data.caseId,
+        diagnosis_id: data.diagnosisId,
+        priority,
+        job_type: 'visualization',
+        visualization_type: data.visualizationType,
+      },
+    );
+
+    const message = createVisualizationJobMessage({
+      jobId,
+      caseId: data.caseId,
+      diagnosisId: data.diagnosisId,
+      callbackUrl,
+      priority: messagePriority,
+      createdBy: data.userId,
+      visualizationType: data.visualizationType,
+      sourceArtifactPath: data.sourceArtifactPath,
+      metadata: {
+        ...(data.metadata || {}),
         retryCount: 0,
         maxRetries: 3,
-      };
+      },
+    });
 
-      // Create inference job message
-      const message = createInferenceJobMessage({
-        jobId,
-        scanId: data.scanId,
-        caseId: data.caseId,
-        modelVersionId: data.modelVersionId,
-        callbackUrl: `${process.env.APP_BASE_URL}/api/v1/inference/callback`,
-        priority: messagePriority,
-        createdBy: data.userId,
-        metadata: jobMetadata,
-        visualizationType,
-        sourceMode: SourceMode.CLOUD,
-        scanUrl,
-      });
+    const result = await this.rabbitMQPublisher.publishInferenceJob(message, {
+      priority: messagePriority,
+      expiration: 7200000,
+    });
 
-      // Publish message to RabbitMQ with 2-hour expiration (REQ-9.1)
-      const result = await this.rabbitMQPublisher.publishInferenceJob(message, {
-        priority: messagePriority,
-        expiration: 7200000, // 2 hours in milliseconds
-      });
-
-      if (!result.success) {
-        this.logger.error(`Failed to publish inference job to RabbitMQ: ${result.error}`);
-        throw new Error(`Failed to queue inference job: ${result.error}`);
-      }
-
-      this.logger.log(
-        `Published inference job ${jobId} to RabbitMQ with priority ${priority}, ` +
-        `correlationId=${result.correlationId}`
-      );
-
-      return {
-        jobId,
-        status: 'queued',
-      };
-    } else {
-      // Bull implementation (backward compatibility) (REQ-18.4)
-      const priorityMap = { urgent: 1, normal: 5, low: 10 };
-
-      const jobData: InferenceJobData = {
-        jobId,
-        scanId: data.scanId,
-        caseId: data.caseId,
-        modelVersionId: data.modelVersionId,
-        scanUrl: data.scanUrl,
-        callbackUrl: `${process.env.APP_BASE_URL}/api/v1/inference/callback`,
-        priority,
-        visualizationType,
-        metadata: {
-          ...data.metadata,
-          visualizationType,
-        },
-        createdAt: new Date().toISOString(),
-        createdBy: data.userId,
-      };
-
-      const job = await this.inferenceQueue.add('process-scan', jobData, {
-        jobId,
-        priority: priorityMap[priority],
-      });
-
-      this.logger.log(`Added inference job ${jobId} to Bull queue with priority ${priority}`);
-
-      return {
-        jobId: job.id as string,
-        status: 'queued',
-      };
+    if (!result.success) {
+      this.logger.error(`Failed to publish visualization job to RabbitMQ: ${result.error}`);
+      throw new Error(`Failed to queue visualization job: ${result.error}`);
     }
+
+    await this.redisClient.setex(
+      `queue:inference:${jobId}`,
+      86400,
+      JSON.stringify({
+        jobId,
+        status: 'queued',
+        implementation: 'RabbitMQ',
+        jobType: 'visualization',
+        caseId: data.caseId,
+        diagnosisId: data.diagnosisId,
+        priority,
+        visualizationType: data.visualizationType,
+        createdAt: new Date().toISOString(),
+      }),
+    );
+
+    return {
+      jobId,
+      status: 'queued',
+    };
+  }
+
+  private resolveCallbackUrl(): string {
+    if (process.env.INFERENCE_CALLBACK_URL) {
+      return process.env.INFERENCE_CALLBACK_URL;
+    }
+
+    const baseUrl = (process.env.APP_BASE_URL || 'http://localhost:3000').replace(/\/+$/, '');
+    return `${baseUrl}/inference/callback`;
   }
 
   /**
@@ -204,101 +279,35 @@ export class InferenceQueueService implements OnApplicationShutdown {
   }
 
   async getJobStatus(jobId: string): Promise<any> {
-    const job = await this.inferenceQueue.getJob(jobId);
-    
-    if (!job) {
-      return null;
-    }
-
-    const state = await job.getState();
-    const progress = job.progress();
-    const failedReason = job.failedReason;
-
-    return {
-      jobId: job.id,
-      status: state,
-      progress,
-      data: job.data,
-      result: job.returnvalue,
-      failedReason,
-      createdAt: new Date(job.timestamp).toISOString(),
-      processedAt: job.processedOn ? new Date(job.processedOn).toISOString() : null,
-      finishedAt: job.finishedOn ? new Date(job.finishedOn).toISOString() : null,
-    };
+    const cachedJob = await this.redisClient.get(`queue:inference:${jobId}`);
+    return cachedJob ? JSON.parse(cachedJob) : null;
   }
 
   async cancelJob(jobId: string): Promise<boolean> {
-    const job = await this.inferenceQueue.getJob(jobId);
-    
-    if (!job) {
-      return false;
-    }
+    const cachedJob = await this.redisClient.get(`queue:inference:${jobId}`);
+    if (!cachedJob) return false;
 
-    const state = await job.getState();
-    
-    if (state === 'active') {
-      this.logger.warn(`Cannot cancel active job ${jobId}`);
-      return false;
-    }
-
-    await job.remove();
-    this.logger.log(`Cancelled job ${jobId}`);
-    return true;
+    const job = JSON.parse(cachedJob);
+    job.status = 'cancel_requested';
+    job.updatedAt = new Date().toISOString();
+    await this.redisClient.setex(`queue:inference:${jobId}`, 86400, JSON.stringify(job));
+    this.logger.warn(`Marked RabbitMQ inference job ${jobId} as cancel_requested`);
+    return false;
   }
 
   async retryFailedJob(jobId: string): Promise<boolean> {
-    const job = await this.inferenceQueue.getJob(jobId);
-    
-    if (!job) {
-      return false;
-    }
-
-    const state = await job.getState();
-    
-    if (state !== 'failed') {
-      this.logger.warn(`Job ${jobId} is not in failed state`);
-      return false;
-    }
-
-    await job.retry();
-    this.logger.log(`Retrying failed job ${jobId}`);
-    return true;
+    this.logger.warn(`Retry for RabbitMQ job ${jobId} must be done by republishing a new inference job`);
+    return false;
   }
 
   async getQueueMetrics(): Promise<any> {
-    const [waiting, active, completed, failed, delayed] = await Promise.all([
-      this.inferenceQueue.getWaitingCount(),
-      this.inferenceQueue.getActiveCount(),
-      this.inferenceQueue.getCompletedCount(),
-      this.inferenceQueue.getFailedCount(),
-      this.inferenceQueue.getDelayedCount(),
-    ]);
-
     return {
-      waiting,
-      active,
-      completed,
-      failed,
-      delayed,
-      total: waiting + active + completed + failed + delayed,
+      implementation: 'RabbitMQ',
+      message: 'Use RabbitMQ management/Prometheus metrics for queue depth and DLQ counts.',
     };
   }
 
   async cleanOldJobs(olderThanDays: number = 7): Promise<void> {
-    const timestamp = Date.now() - olderThanDays * 24 * 60 * 60 * 1000;
-    
-    await this.inferenceQueue.clean(timestamp, 'completed');
-    await this.inferenceQueue.clean(timestamp, 'failed');
-    
-    this.logger.log(`Cleaned jobs older than ${olderThanDays} days`);
-  }
-
-  async onApplicationShutdown() {
-    try {
-      this.logger.log('Closing inference queue...');
-      await this.inferenceQueue.close();
-    } catch (error) {
-      this.logger.warn('Failed to close inference queue', error as Error);
-    }
+    this.logger.log(`RabbitMQ job cleanup is handled by message TTL/DLQ policies; requested ${olderThanDays} days`);
   }
 }

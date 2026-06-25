@@ -1,4 +1,4 @@
-import { Injectable, Inject } from '@nestjs/common';
+import { Injectable, Inject, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
@@ -7,6 +7,8 @@ import { InferenceService } from './inference.service';
 
 @Injectable()
 export class InferencePollerService {
+  private readonly logger = new Logger(InferencePollerService.name);
+
   constructor(
     @Inject('REDIS_CLIENT')
     private redisClient: Redis,
@@ -20,7 +22,7 @@ export class InferencePollerService {
     const pollInterval = this.configService.get<number>('INFERENCE_POLL_INTERVAL_MINUTES') || 5;
     const timeoutMinutes = this.configService.get<number>('INFERENCE_TIMEOUT_MINUTES') || 60;
 
-    console.log(`[InferencePoller] Running job poll check...`);
+    this.logger.debug('Running job poll check');
 
     try {
       const keys = await this.redisClient.keys('job:*');
@@ -37,11 +39,11 @@ export class InferencePollerService {
 
         if ((job.status === 'queued' || job.status === 'running') && age > checkThresholdMs) {
           try {
-            console.log(`[InferencePoller] Checking stuck job: ${job.jobId}`);
+            this.logger.log(`Checking stuck job ${job.jobId}`);
             const status = await this.inferenceClientService.getJobStatus(job.jobId);
 
             if (status.status === 'completed') {
-              console.log(`[InferencePoller] Job ${job.jobId} completed, triggering callback`);
+              this.logger.log(`Job ${job.jobId} completed, triggering callback`);
               await this.inferenceService.handleCallback({
                 jobId: job.jobId,
                 status: 'completed',
@@ -52,7 +54,7 @@ export class InferencePollerService {
                 visualizations: status.visualizations as any,
               });
             } else if (age > timeoutMs) {
-              console.log(`[InferencePoller] Job ${job.jobId} timed out`);
+              this.logger.warn(`Job ${job.jobId} timed out`);
               await this.inferenceService.markJobFailed(job.jobId, 'Timeout exceeded');
             } else {
               job.status = status.status;
@@ -60,14 +62,18 @@ export class InferencePollerService {
               await this.redisClient.setex(key, 86400, JSON.stringify(job));
             }
           } catch (error) {
-            const message = error instanceof Error ? error.message : 'Unknown error';
-            console.error(`[InferencePoller] Error polling job ${job.jobId}:`, message);
+            this.logger.error(
+              `Error polling job ${job.jobId}: ${(error as Error).message}`,
+              error instanceof Error ? error.stack : undefined,
+            );
           }
         }
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      console.error('[InferencePoller] Error in poll cycle:', message);
+      this.logger.error(
+        `Error in poll cycle: ${(error as Error).message}`,
+        error instanceof Error ? error.stack : undefined,
+      );
     }
   }
 }

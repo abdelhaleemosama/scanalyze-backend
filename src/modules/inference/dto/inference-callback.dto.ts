@@ -18,6 +18,17 @@ class VisualizationData {
   file_path!: string;
 }
 
+class VisualizationSourceData {
+  @ApiProperty({ description: 'Reusable visualization-source artifact path' })
+  @IsString()
+  @IsNotEmpty()
+  source_artifact_path!: string;
+
+  @ApiPropertyOptional({ description: 'Visualization-source metadata' })
+  @IsOptional()
+  metadata?: Record<string, unknown>;
+}
+
 export class InferenceCallbackDto {
   @ApiProperty({ description: 'Job ID', example: 'job-123' })
   @IsString()
@@ -28,6 +39,11 @@ export class InferenceCallbackDto {
   @IsEnum(['completed', 'failed'])
   @IsNotEmpty()
   status!: 'completed' | 'failed';
+
+  @ApiPropertyOptional({ description: 'Job type', enum: ['inference', 'visualization'] })
+  @IsEnum(['inference', 'visualization'])
+  @IsOptional()
+  jobType?: 'inference' | 'visualization';
 
   @ApiPropertyOptional({ description: 'Confidence score' })
   @IsNumber()
@@ -44,6 +60,11 @@ export class InferenceCallbackDto {
   @IsOptional()
   findings?: string;
 
+  @ApiPropertyOptional({ description: 'Generated report text from the inference report generator' })
+  @IsString()
+  @IsOptional()
+  generated_report?: string;
+
   @ApiPropertyOptional({ description: 'Result file path' })
   @IsString()
   @IsOptional()
@@ -55,6 +76,12 @@ export class InferenceCallbackDto {
   @Type(() => VisualizationData)
   @IsOptional()
   visualizations?: VisualizationData[];
+
+  @ApiPropertyOptional({ description: 'Reusable source artifact for future visualization-only jobs' })
+  @ValidateNested()
+  @Type(() => VisualizationSourceData)
+  @IsOptional()
+  visualization_source?: VisualizationSourceData;
 
   @ApiPropertyOptional({ description: 'Error message if failed' })
   @IsString()

@@ -8,6 +8,7 @@
 export {
   // Interfaces
   InferenceJobMessage,
+  VisualizationJobMessage,
   ScanIngestionMessage,
   BaseMessage,
   JobMetadata,
@@ -16,6 +17,7 @@ export {
   
   // Enums
   MessagePriority,
+  JobType,
   SourceMode,
   
   // Constants
@@ -27,5 +29,6 @@ export {
   
   // Helper functions
   createInferenceJobMessage,
+  createVisualizationJobMessage,
   createScanIngestionMessage,
 } from './message.schema';
