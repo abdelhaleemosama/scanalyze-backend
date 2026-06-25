@@ -20,6 +20,7 @@ import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { CurrentUser, CurrentUserPayload } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { Public } from '../../common/decorators/public.decorator';
+import { SkipCsrf } from '../../common/decorators/skip-csrf.decorator';
 import {
   ACCESS_COOKIE,
   CSRF_COOKIE,
@@ -38,6 +39,7 @@ export class AuthController {
 
   @Post('register')
   @Public()
+  @SkipCsrf()
   @ApiOperation({ summary: 'Register a new user' })
   @ApiResponse({ status: 201, description: 'User registered successfully' })
   @ApiResponse({ status: 400, description: 'Bad request' })
@@ -48,6 +50,7 @@ export class AuthController {
 
   @Post('login')
   @Public()
+  @SkipCsrf()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Login with username and password' })
   @ApiResponse({ status: 200, description: 'Login successful' })
@@ -68,6 +71,7 @@ export class AuthController {
   }
 
   @Post('refresh')
+  @SkipCsrf()
   @Public()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Refresh access token' })
@@ -79,7 +83,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const cookieToken = (req.cookies as Record<string, string> | undefined)?.[REFRESH_COOKIE];
-    const refreshToken = cookieToken || dto.refreshToken;
+    const refreshToken = dto.refreshToken || cookieToken;
     if (!refreshToken) {
       throw new UnauthorizedException('Missing refresh token');
     }
@@ -94,6 +98,7 @@ export class AuthController {
   }
 
   @Post('logout')
+  @SkipCsrf()
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)

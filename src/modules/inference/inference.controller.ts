@@ -19,6 +19,7 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { InferenceCallbackGuard } from '../../common/guards/inference-callback.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleEnum } from '../../common/enums/role.enum';
+import { SkipCsrf } from '../../common/decorators/skip-csrf.decorator';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
 import { AuditRead } from '../../common/decorators/audit-read.decorator';
 import { CurrentUser, CurrentUserPayload } from '../../common/decorators/current-user.decorator';
@@ -51,6 +52,7 @@ export class InferenceController {
   }
 
   @Post('callback')
+  @SkipCsrf()
   @UseGuards(InferenceCallbackGuard)
   @Throttle({ callback: { limit: 600, ttl: 60_000 } })
   @ApiHeader({

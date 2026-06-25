@@ -28,11 +28,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     @Inject('REDIS_CLIENT') private redisClient: Redis,
   ) {
     super({
-      // Cookie first (preferred httpOnly transport), fall back to Authorization
-      // header for non-browser clients during migration.
+      // Bearer header first — explicit token always wins over ambient cookie.
+      // This lets API clients (Postman, mobile) pass an invalid Bearer to test
+      // unauthenticated behaviour without the cookie jar silently authenticating.
+      // Browser SPA: no Bearer header present → falls through to cookie.
       jwtFromRequest: ExtractJwt.fromExtractors([
-        extractFromCookie,
         ExtractJwt.fromAuthHeaderAsBearerToken(),
+        extractFromCookie,
       ]),
       ignoreExpiration: false,
       secretOrKey: configService.get<string>('jwt.secret'),
