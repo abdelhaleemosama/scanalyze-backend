@@ -30,9 +30,25 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const isProduction = process.env.NODE_ENV === 'production';
     const isHttpException = exception instanceof HttpException;
 
+    // PostgreSQL "invalid input syntax for type uuid" → 400, not 500
+    const isUuidSyntaxError =
+      !isHttpException &&
+      exception instanceof Error &&
+      exception.message.includes('invalid input syntax for type uuid');
+
+    // PostgreSQL foreign-key violation (23503) → referenced entity doesn't exist → 404
+    const isFkViolation =
+      !isHttpException &&
+      exception instanceof Error &&
+      (exception as Error & { code?: string }).code === '23503';
+
     const status = isHttpException
       ? exception.getStatus()
-      : HttpStatus.INTERNAL_SERVER_ERROR;
+      : isUuidSyntaxError
+        ? HttpStatus.BAD_REQUEST
+        : isFkViolation
+          ? HttpStatus.NOT_FOUND
+          : HttpStatus.INTERNAL_SERVER_ERROR;
 
     const correlationId =
       (request.headers['x-correlation-id'] as string | undefined) ||
@@ -65,7 +81,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       timestamp: new Date().toISOString(),
       path: request.url,
       method: request.method,
-      message: this.buildClientMessage(exception, status, isProduction),
+      message: this.buildClientMessage(exception, status, isProduction, isUuidSyntaxError, isFkViolation),
       correlationId,
     };
 
@@ -93,6 +109,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
     exception: unknown,
     status: number,
     isProduction: boolean,
+    isUuidSyntaxError = false,
+    isFkViolation = false,
   ): unknown {
     // HttpException: payload is already client-safe (Nest exceptions, DTO errors, etc.)
     if (exception instanceof HttpException) {
@@ -102,6 +120,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
       // Keep validation message arrays intact for clients.
       return obj.message ?? obj;
     }
+
+    // UUID syntax error promoted to 400 — safe to tell client.
+    if (isUuidSyntaxError) return 'Invalid UUID format';
+
+    // FK violation promoted to 404 — referenced entity does not exist.
+    if (isFkViolation) return 'Referenced resource not found';
 
     // Non-HTTP exception: 5xx → never leak internals in production.
     if (status >= 500) {
