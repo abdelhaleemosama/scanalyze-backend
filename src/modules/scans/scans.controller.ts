@@ -2,6 +2,7 @@ import { Controller, Get, Post, Delete, Body, Param, UseGuards, UseInterceptors,
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { ScansService } from './scans.service';
 import { RegisterScanDto } from './dto/register-scan.dto';
+import { GetUploadUrlDto } from './dto/get-upload-url.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -30,8 +31,8 @@ export class ScansController {
   @Roles(RoleEnum.ADMIN, RoleEnum.DOCTOR)
   @ApiOperation({ summary: 'Get S3 pre-signed upload URL for new scan' })
   @ApiResponse({ status: 200, description: 'Upload URL generated successfully' })
-  async getUploadUrl(@Body() body: { case_id: string; filename: string }) {
-    return this.scansService.getUploadUrl(body.case_id, body.filename);
+  async getUploadUrl(@Body() dto: GetUploadUrlDto) {
+    return this.scansService.getUploadUrl(dto.case_id, dto.filename);
   }
 
   @Get('case/:caseId')
