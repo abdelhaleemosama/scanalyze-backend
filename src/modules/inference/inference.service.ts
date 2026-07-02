@@ -118,7 +118,10 @@ export class InferenceService {
     const inferenceFilePath = preprocessingBypassed && dto.preprocessed_path
       ? dto.preprocessed_path
       : scan.file_path;
-    const sourceMode = preprocessingBypassed ? SourceMode.PREPROCESSED : SourceMode.CLOUD;
+    // Allow explicit source_mode override (e.g. 'cached_results' bypasses model inference)
+    const sourceMode = dto.source_mode
+      ? (dto.source_mode as SourceMode)
+      : preprocessingBypassed ? SourceMode.PREPROCESSED : SourceMode.CLOUD;
     const scanInputType = preprocessingBypassed
       ? ScanInputType.PREPROCESSED
       : inferenceFilePath.endsWith('/')
@@ -156,6 +159,12 @@ export class InferenceService {
         modality: 'CT',
         bodyPart: 'CHEST',
         scanInputType,
+        // Forward source mode so worker can detect cached_results without ambiguity
+        ...(dto.source_mode ? { sourceMode: dto.source_mode } : {}),
+        // Forward cached results path so CachedResultsProcessor knows where to read from
+        ...(dto.source_mode === 'cached_results' && dto.preprocessed_path
+          ? { cachedResultsPath: dto.preprocessed_path }
+          : {}),
       },
       s3Key: scanInputType === ScanInputType.OBJECT_URL ? inferenceFilePath : undefined,
       sourceMode,

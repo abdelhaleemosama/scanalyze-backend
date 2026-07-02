@@ -76,10 +76,8 @@ export class ClinicScanIngestionConsumer {
     message: ScanIngestionMessage,
     amqpMsg: ConsumeMessage,
   ): Promise<void | Nack> {
-    const correlationId = message.correlationId || message.scanId || message.patient?.clinicId || uuidv4();
+    const correlationId = message?.correlationId || message?.scanId || message?.patient?.clinicId || uuidv4();
 
-    // During shutdown, requeue immediately rather than starting new work
-    // we can't guarantee to finish.
     if (this.shutdown.isShuttingDown()) {
       this.logger.warn(
         `[${correlationId}] Refusing new scan ingestion during shutdown; requeueing`,
@@ -139,17 +137,17 @@ export class ClinicScanIngestionConsumer {
     const existingScan = message.scanId && this.isUuid(message.scanId)
       ? await this.scanRepository.findOne({ where: { scan_id: message.scanId } })
       : null;
-    const scanFolderPath = this.normalizeFolderPath(message.fileSource.uri);
-    // Production scan mirroring is intentionally disabled for the local
-    // preprocessed integration test. Re-enable this line when testing clinic
-    // raw DICOM folder ingestion into application storage.
-    // const scanFolderPath = await this.pullAndUploadScanFolder(message, caseRecord.case_id, internalScanId, correlationId);
+    const messageMeta = (message.metadata || {}) as Record<string, any>;
+    const storageLocation = (messageMeta.storageLocation as string) || 's3';
+    const scanFilePath = storageLocation === 's3'
+      ? this.normalizeFolderPath(message.fileSource.uri)
+      : message.fileSource.uri;
 
     const scan = existingScan || this.scanRepository.create();
     scan.scan_id = existingScan?.scan_id || internalScanId;
     scan.case_id = caseRecord.case_id;
-    scan.file_path = scanFolderPath;
-    scan.storage_location = 's3';
+    scan.file_path = scanFilePath;
+    scan.storage_location = storageLocation;
     scan.is_encrypted = false;
 
     const savedScan = await this.scanRepository.save(scan);
@@ -317,17 +315,28 @@ export class ClinicScanIngestionConsumer {
     correlationId: string,
   ): Promise<void> {
     try {
+      // Check if the ingestion message signals cached_results mode via metadata
+      const messageMeta = (message.metadata || {}) as Record<string, any>;
+      const sourceModeOverride = messageMeta.sourceMode as string | undefined;
+      const cachedResultsPath = (messageMeta.cachedResultsPath as string | undefined)
+        || message.preprocessing.artifactLocation;
+
       const result = await this.inferenceService.startInference({
         scan_id: scanId,
         priority: message.priority,
         preprocessing_bypassed: message.preprocessing.alreadyPreprocessed,
-        preprocessed_path: message.preprocessing.artifactLocation,
+        preprocessed_path: cachedResultsPath || message.preprocessing.artifactLocation,
         preprocessing_version: message.preprocessing.preprocessingVersion,
         user_id: undefined,
+        // Forward source mode override when set (e.g. 'cached_results')
+        ...(sourceModeOverride ? { source_mode: sourceModeOverride } : {}),
+        // Forward visualization type from ingestion message
+        visualization_type: message.visualizationType as any,
       });
 
       this.logger.log(
-        `[${correlationId}] Queued inference job ${result.jobId} for scan ${scanId}`,
+        `[${correlationId}] Queued inference job ${result.jobId} for scan ${scanId}` +
+        (sourceModeOverride ? ` (sourceMode=${sourceModeOverride})` : ''),
       );
     } catch (error) {
       throw error;

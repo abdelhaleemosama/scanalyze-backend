@@ -46,4 +46,14 @@ export class StartInferenceDto {
   @IsIn([VisualizationTypeEnum.HEATMAP, VisualizationTypeEnum.BOUNDING_BOX])
   @IsOptional()
   visualization_type?: VisualizationTypeEnum.HEATMAP | VisualizationTypeEnum.BOUNDING_BOX;
+
+  @ApiPropertyOptional({
+    description:
+      'Optional source mode override for the AI worker (e.g. \'cached_results\' to bypass inference ' +
+      'and replay saved local results). When set, overrides the default sourceMode derived from ' +
+      'preprocessing_bypassed. Allowed values: cloud, preprocessed, cached_results.',
+  })
+  @IsString()
+  @IsOptional()
+  source_mode?: string;
 }
