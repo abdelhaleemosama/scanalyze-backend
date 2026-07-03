@@ -64,13 +64,14 @@ export class CollaborationService {
         message: dto.message || null,
       });
 
-      caseRecord.case_status_id = collaborationPendingStatus.status_id;
-
-      await manager.save(Case, caseRecord);
-      await manager.save(CaseStatusHistory, {
-        case_id: dto.case_id,
-        status_id: collaborationPendingStatus.status_id,
-      });
+      if (!caseRecord.finalized_at) {
+        caseRecord.case_status_id = collaborationPendingStatus.status_id;
+        await manager.save(Case, caseRecord);
+        await manager.save(CaseStatusHistory, {
+          case_id: dto.case_id,
+          status_id: collaborationPendingStatus.status_id,
+        });
+      }
 
       return manager.save(Collaboration, collaboration);
     });

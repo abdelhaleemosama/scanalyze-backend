@@ -55,6 +55,13 @@ export class InferenceCallbackGuard implements CanActivate {
         );
         return true;
       }
+      this.logger.error(
+        `DEBUG InferenceCallbackGuard: legacy key present=${!!legacyKey}, match=false`,
+      );
+    } else {
+      this.logger.error(
+        'DEBUG InferenceCallbackGuard: no HMAC signature header AND legacy key NOT allowed — rejecting',
+      );
     }
 
     throw new UnauthorizedException('Invalid inference callback signature');
