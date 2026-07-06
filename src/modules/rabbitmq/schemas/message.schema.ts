@@ -37,6 +37,7 @@ export enum SourceMode {
   CLOUD = 'cloud',
   PREPROCESSED = 'preprocessed',
   LOCAL_PREPROCESSED = 'local-preprocessed',
+  CACHED_RESULTS = 'cached_results',
 }
 
 export enum ScanInputType {

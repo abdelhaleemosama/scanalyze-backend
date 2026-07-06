@@ -118,7 +118,10 @@ export class InferenceService {
     const inferenceFilePath = preprocessingBypassed && dto.preprocessed_path
       ? dto.preprocessed_path
       : scan.file_path;
-    const sourceMode = preprocessingBypassed ? SourceMode.PREPROCESSED : SourceMode.CLOUD;
+    // Allow explicit source_mode override (e.g. 'cached_results' bypasses model inference)
+    const sourceMode = dto.source_mode
+      ? (dto.source_mode as SourceMode)
+      : preprocessingBypassed ? SourceMode.PREPROCESSED : SourceMode.CLOUD;
     const scanInputType = preprocessingBypassed
       ? ScanInputType.PREPROCESSED
       : inferenceFilePath.endsWith('/')
@@ -156,6 +159,12 @@ export class InferenceService {
         modality: 'CT',
         bodyPart: 'CHEST',
         scanInputType,
+        // Forward source mode so worker can detect cached_results without ambiguity
+        ...(dto.source_mode ? { sourceMode: dto.source_mode } : {}),
+        // Forward cached results path so CachedResultsProcessor knows where to read from
+        ...(dto.source_mode === 'cached_results' && dto.preprocessed_path
+          ? { cachedResultsPath: dto.preprocessed_path }
+          : {}),
       },
       s3Key: scanInputType === ScanInputType.OBJECT_URL ? inferenceFilePath : undefined,
       sourceMode,
@@ -335,13 +344,33 @@ export class InferenceService {
   }
 
   async handleCallback(dto: InferenceCallbackDto) {
+    console.log(
+      `DEBUG handleCallback: jobId=${dto.jobId}, status=${dto.status}, ` +
+      `jobType=${dto.jobType}, viz_count=${dto.visualizations?.length ?? 0}, ` +
+      `has_findings=${!!dto.findings}, confidence=${dto.confidence_score}, ` +
+      `error_message=${dto.error_message || 'none'}`,
+    );
+    if (dto.visualizations?.length) {
+      for (let i = 0; i < Math.min(dto.visualizations.length, 3); i++) {
+        const v = dto.visualizations[i];
+        console.log(
+          `DEBUG callback viz[${i}]: type=${v.type}, file_path=${(v.file_path || '').substring(0, 150)}`,
+        );
+      }
+    }
+
     const cachedJob = await this.redisClient.get(`job:${dto.jobId}`);
 
     if (!cachedJob) {
+      console.error(`DEBUG handleCallback: job NOT FOUND in Redis for jobId=${dto.jobId}`);
       throw new NotFoundException('Job not found');
     }
 
     const jobData = JSON.parse(cachedJob);
+    console.log(
+      `DEBUG handleCallback: Redis job found — diagnosisId=${jobData.diagnosisId}, ` +
+      `caseId=${jobData.caseId}, jobType=${jobData.jobType}`,
+    );
     const isVisualizationJob = jobData.jobType === 'visualization' || dto.jobType === 'visualization';
 
     if (dto.status === 'completed') {
@@ -355,6 +384,10 @@ export class InferenceService {
         return { message: 'Visualization generated successfully' };
       }
 
+      console.log(
+        `DEBUG handleCallback: updating diagnosis ${jobData.diagnosisId} with inference results`,
+      );
+
       await this.aiDiagnosisRepository.update(jobData.diagnosisId, {
         confidence_score: dto.confidence_score || 0,
         diagnosis_text: dto.diagnosis_text || 'No diagnosis provided',
@@ -362,6 +395,10 @@ export class InferenceService {
         generated_report: dto.generated_report?.trim() || null,
       });
 
+      console.log(
+        `DEBUG handleCallback: saving ${dto.visualizations?.length ?? 0} visualization rows ` +
+        `for diagnosis ${jobData.diagnosisId}`,
+      );
       await this.saveVisualizationRows(jobData.diagnosisId, dto.visualizations || []);
 
       if (dto.visualization_source?.source_artifact_path) {
@@ -392,6 +429,11 @@ export class InferenceService {
 
         return { message: 'Visualization failed', error: dto.error_message };
       }
+
+      console.error(
+        `DEBUG handleCallback FAILURE branch: diagnosisId=${jobData.diagnosisId}, ` +
+        `error_message=${dto.error_message || 'Unknown error'}`,
+      );
 
       await this.aiDiagnosisRepository.update(jobData.diagnosisId, {
         diagnosis_text: 'Inference failed',
@@ -448,13 +490,19 @@ export class InferenceService {
     diagnosisId: string,
     visualizations: Array<{ type: string; coordinates_json?: Record<string, unknown>; file_path: string }>,
   ) {
+    console.log(
+      `DEBUG saveVisualizationRows: diagnosisId=${diagnosisId}, incoming count=${visualizations.length}`,
+    );
+    let saved = 0;
+    let skipped = 0;
     for (const viz of visualizations) {
       const type = viz.type as VisualizationTypeEnum;
       const existing = await this.visualizationRepository.findOne({
-        where: { diagnosis_id: diagnosisId, type },
+        where: { diagnosis_id: diagnosisId, type, file_path: viz.file_path },
       });
 
       if (existing) {
+        skipped++;
         continue;
       }
 
@@ -465,7 +513,14 @@ export class InferenceService {
         file_path: viz.file_path,
       });
       await this.visualizationRepository.save(visualization);
+      saved++;
+      console.log(
+        `DEBUG saveVisualizationRows: SAVED type=${type}, file_path=${(viz.file_path || '').substring(0, 120)}`,
+      );
     }
+    console.log(
+      `DEBUG saveVisualizationRows: done — saved=${saved}, skipped_duplicates=${skipped}, total=${visualizations.length}`,
+    );
   }
 
   private async attachVisualizationSources(diagnoses: AiDiagnosis[]) {

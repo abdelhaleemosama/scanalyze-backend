@@ -22,6 +22,8 @@ export class CsrfGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) { }
 
   canActivate(context: ExecutionContext): boolean {
+    if (context.getType() !== 'http') return true;
+
     const req = context.switchToHttp().getRequest<Request & {
       cookies?: Record<string, string>;
     }>();

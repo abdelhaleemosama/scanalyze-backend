@@ -2,7 +2,8 @@ import { Module, MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { APP_GUARD } from '@nestjs/core';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { HttpThrottlerGuard } from './common/guards/http-throttler.guard';
 import { CsrfGuard } from './common/guards/csrf.guard';
 
 // Core Modules
@@ -42,7 +43,7 @@ import { LoggingModule } from './common/logging';
 
 @Module({
   providers: [
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: HttpThrottlerGuard },
     // Ordered after auth: CsrfGuard relies on req.authVia set by JwtStrategy.
     { provide: APP_GUARD, useClass: CsrfGuard },
   ],
@@ -67,9 +68,9 @@ import { LoggingModule } from './common/logging';
     // NOTE: in-memory storage caps requests per process; behind multiple
     // replicas, swap in a Redis-backed ThrottlerStorage.
     ThrottlerModule.forRoot([
-      { name: 'default', ttl: 60_000, limit: 300 },
-      { name: 'auth', ttl: 60_000, limit: 10 },
-      { name: 'callback', ttl: 60_000, limit: 600 },
+      { name: 'default', ttl: 60_000, limit: 3000 }, // Increased for testing
+      { name: 'auth', ttl: 60_000, limit: 100 }, // Increased for testing
+      { name: 'callback', ttl: 60_000, limit: 6000 },
     ]),
 
     // Core Modules

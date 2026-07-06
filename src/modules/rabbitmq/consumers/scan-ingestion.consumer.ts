@@ -16,7 +16,7 @@
  */
 
 import { Injectable, Logger } from '@nestjs/common';
-import { RabbitSubscribe, Nack, MessageHandlerErrorBehavior } from '@golevelup/nestjs-rabbitmq';
+import { Nack } from '@golevelup/nestjs-rabbitmq';
 import { ConsumeMessage } from 'amqplib';
 import { RABBITMQ_CONFIG } from '../rabbitmq.config';
 import {
@@ -65,26 +65,24 @@ export class ScanIngestionConsumer {
    * - REQ-7.1: Manual acknowledgement (allowNonJsonMessages: false ensures JSON parsing)
    * - Prefetch=1 is configured at module level in rabbitmq.config.ts
    */
-  @RabbitSubscribe({
-    exchange: RABBITMQ_CONFIG.SCAN_INGESTION_EXCHANGE,
-    routingKey: RABBITMQ_CONFIG.ROUTING_KEY_SCAN,
-    queue: RABBITMQ_CONFIG.SCAN_INGESTION_QUEUE,
-    queueOptions: {
-      durable: true,
-      arguments: {
-        'x-message-ttl': RABBITMQ_CONFIG.SCAN_INGESTION_MESSAGE_TTL,
-        'x-dead-letter-exchange': RABBITMQ_CONFIG.SCAN_INGESTION_EXCHANGE,
-        'x-dead-letter-routing-key': RABBITMQ_CONFIG.ROUTING_KEY_SCAN_FAILED,
-      },
-    },
-    // Manual acknowledgement - we'll handle ACK/NACK explicitly
-    errorBehavior: MessageHandlerErrorBehavior.NACK,
-    allowNonJsonMessages: false,
-  })
+  // Subscription intentionally disabled: ClinicScanIngestionConsumer owns scan-ingestion.jobs.
   async handleScanIngestion(
     message: ScanIngestionMessage,
     amqpMsg: ConsumeMessage,
   ): Promise<void> {
+    console.log('=========================================');
+    console.log('LEGACY SCAN INGESTION CONSUMER TRIGGERED');
+    console.log('MESSAGE:', JSON.stringify(message, null, 2));
+    console.log('=========================================');
+
+    const metadata = (message.metadata || {}) as Record<string, unknown>;
+    if (metadata.sourceMode === 'cached_results') {
+      this.logger.warn(
+        `[${message.correlationId || message.scanId || 'unknown'}] cached_results message reached legacy ScanIngestionConsumer; requeueing so ClinicScanIngestionConsumer can handle it`,
+      );
+      throw new Error('cached_results messages must be handled by ClinicScanIngestionConsumer');
+    }
+
     const { scanId, uploadedBy, fileSize, fileCount } = message;
     const correlationId = message.correlationId || scanId;
 
